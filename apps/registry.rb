@@ -15,6 +15,7 @@ require_relative 'clock'
 require_relative 'paint'
 require_relative 'notes'
 require_relative 'gem_miner'
+require_relative 'chess'
 require_relative 'ruby_run'
 require_relative 'weather_report'
 require_relative 'weather_icon'
@@ -38,7 +39,8 @@ require_relative 'welcome'
 module Apps
   # "System Monitor", not "Monitor": Spinel takes the bare name for Ruby's Monitor class
   NAMES = ['Terminal', 'Code', 'Files', 'Music', 'Calculator', 'System Monitor', 'Clock', 'Paint',
-           'Notes', 'Gem Miner', 'Ruby Run', 'Weather', 'Wire', 'Race', 'X-ray', 'Settings', 'About', 'Welcome'].freeze
+           'Notes', 'Gem Miner', 'Chess', 'Ruby Run', 'Weather', 'Wire', 'Race', 'X-ray', 'Settings',
+           'About', 'Welcome'].freeze
 
   def self.make(name)
     case name
@@ -52,6 +54,7 @@ module Apps
     when 'Paint' then Paint.new
     when 'Notes' then Notes.new
     when 'Gem Miner' then GemMiner.new
+    when 'Chess' then Chess.new
     when 'Ruby Run' then RubyRun.new
     when 'Weather' then Weather.new
     when 'Wire' then Wire.new
