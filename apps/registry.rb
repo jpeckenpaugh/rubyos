@@ -59,6 +59,12 @@ module Apps
     when 'Gem Miner' then GemMiner.new
     when 'Theseus' then Theseus.new
     when 'Chess' then Chess.new
+    else make_more(name)
+    end
+  end
+
+  def self.make_more(name)
+    case name
     when 'Ruby Run' then RubyRun.new
     when 'Checkers' then Checkers.new
     when 'Tic-Tac-Toe' then TicTacToe.new
