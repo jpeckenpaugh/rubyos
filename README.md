@@ -30,6 +30,7 @@ mouse pointer. Double-click an icon or use the start menu.
 | Paint | Brush, line, rectangle, ellipse, text, flood fill, eraser, undo, a color mixer; saves to Files |
 | Notes | Sticky notes: a list with search on the left, the note on the right; saved by itself as `note-N` files |
 | Gem Miner | A game: dig out the rock without striking a hidden ruby. Three sizes, mouse or keyboard, best times |
+| Theseus | Claude Shannon's maze-solving mouse: edit the 5×5 maze, step or run the relay-memory explorer, and trace the learned route |
 | Ruby Run | A game: a string of rubies that grows with every gem it picks up and must not run into itself or the wall |
 | Checkers | A game: English Draughts against the computer or a friend, with mandatory captures, multi-jump chains and keyboard play |
 | Tic-Tac-Toe | A local two-player, best-of-three match ported from ldlt-ttt: click or use arrow keys and Enter; `N` starts the next round, `R` a new match |
