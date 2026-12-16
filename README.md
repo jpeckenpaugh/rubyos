@@ -30,9 +30,10 @@ mouse pointer. Double-click an icon or use the start menu.
 | Paint | Brush, line, rectangle, ellipse, text, flood fill, eraser, undo, a color mixer; saves to Files |
 | Notes | Sticky notes: a list with search on the left, the note on the right; saved by itself as `note-N` files |
 | Gem Miner | A game: dig out the rock without striking a hidden ruby. Three sizes, mouse or keyboard, best times |
+| Chess | A game: full-rules 8×8 chess for two local players or a computer opponent (alpha-beta, depth 2); click or keyboard, with castling, en passant and promotion |
+| Checkers | A game: English Draughts against the computer or a friend, with mandatory captures, multi-jump chains and keyboard play |
 | Theseus | Claude Shannon's maze-solving mouse: edit the 5×5 maze, step or run the relay-memory explorer, and trace the learned route |
 | Ruby Run | A game: a string of rubies that grows with every gem it picks up and must not run into itself or the wall |
-| Checkers | A game: English Draughts against the computer or a friend, with mandatory captures, multi-jump chains and keyboard play |
 | Tic-Tac-Toe | A local two-player, best-of-three match ported from ldlt-ttt: click or use arrow keys and Enter; `N` starts the next round, `R` a new match |
 | Weather | The weather of a place, fetched from wttr.in over RubyOS's own network card driver and TCP/IP stack, with pictures drawn in Ruby ([docs/NETWORK.md](docs/NETWORK.md)) |
 | Wire | A packet inspector: every Ethernet frame the network stack sends or receives, live, with the time, the direction, the protocol and a line in words (“Who has 10.0.2.2? Tell 10.0.2.15”); a click shows the decoded headers, whether each checksum is right, and the bytes. Filters by protocol, port, address and direction ([docs/NETWORK.md](docs/NETWORK.md#watching-the-packets)) |
