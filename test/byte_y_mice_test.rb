@@ -6,14 +6,24 @@ require 'minitest/autorun'
 
 class App
   attr_accessor :window
+  attr_reader :invalidates
 
-  def initialize = nil
-  def invalidate = nil
+  def initialize
+    @invalidates = 0
+  end
+
+  def invalidate = @invalidates += 1
   def width = @window ? @window.cw : initial_size[0]
   def height = @window ? @window.ch : initial_size[1]
 end
 
 require_relative '../apps/byte_y_mice'
+
+module Port
+  class << self
+    attr_accessor :ticks
+  end
+end
 
 module ByteYTestSupport
   G = ByteYGame
@@ -549,6 +559,8 @@ class ByteYAppTest < Minitest::Test
     def rrect(_x, _y, _w, _h, _r, _c) = @calls += 1
     def rrect_line(_x, _y, _w, _h, _r, _c) = @calls += 1
 
+    def line(_x0, _y0, _x1, _y1, _c) = @calls += 1
+
     def button(*, **)
       @calls += 1
     end
@@ -581,6 +593,7 @@ class ByteYAppTest < Minitest::Test
 
   def setup
     Object.const_set(:RubyOS, FakeRubyOS) unless defined?(RubyOS)
+    Port.ticks = 0
     unless defined?(Theme)
       Object.const_set(:Theme, Module.new)
       Theme.const_set(:WINDOW, 1)
@@ -732,5 +745,82 @@ class ByteYAppTest < Minitest::Test
     before = canvas.calls
     app.draw(canvas)
     assert_operator canvas.calls, :>, before # incremental redraw after an action
+  end
+
+  def test_animation_cadence_and_focus_pause
+    app = app_with_window
+    win = app.window
+    RubyOS.wm.focused = win
+    Port.ticks = 100
+    app.key(KeyStub.new('.', '.', false))
+    app.tick
+    canvas = FakeCanvas.new
+    app.draw(canvas)
+    assert_empty app.instance_variable_get(:@dirty_cells)
+
+    Port.ticks = 105
+    app.tick
+    assert_empty app.instance_variable_get(:@dirty_cells)
+    Port.ticks = 110
+    app.tick
+    refute_empty app.instance_variable_get(:@dirty_cells)
+    app.draw(canvas)
+
+    RubyOS.wm.focused = Object.new
+    Port.ticks = 200
+    app.tick
+    assert_empty app.instance_variable_get(:@dirty_cells)
+  end
+
+  def test_pickup_flash_triggers_and_expires
+    app = app_with_window
+    RubyOS.wm.focused = app.window
+    Port.ticks = 50
+    app.key(KeyStub.new('right', '', false))
+    app.tick
+    assert_equal pos(1, 2), app.instance_variable_get(:@fx_pos)
+    assert app.flash_active?(50)
+    assert_equal 1, app.flash_phase(50)
+    refute app.flash_active?(50 + ByteYMice::FX_TICKS)
+
+    app.new_game
+    assert_equal(-1, app.instance_variable_get(:@fx_pos))
+    assert_equal(-1, app.instance_variable_get(:@land_pos))
+    assert_equal false, app.instance_variable_get(:@fx_shown)
+    assert_equal false, app.instance_variable_get(:@land_shown)
+  end
+
+  def test_closed_cancels_transient_animation_state
+    app = app_with_window
+    app.instance_variable_set(:@fx_pos, pos(1, 2))
+    app.instance_variable_set(:@fx_start, 70)
+    app.instance_variable_set(:@fx_shown, true)
+    app.instance_variable_set(:@land_pos, pos(1, 1))
+    app.instance_variable_set(:@land_start, 70)
+    app.instance_variable_set(:@land_shown, true)
+    assert app.flash_active?(70)
+    assert app.landing_active?(70)
+    app.closed
+    assert_equal(-1, app.instance_variable_get(:@fx_pos))
+    assert_equal(-1, app.instance_variable_get(:@land_pos))
+    refute app.flash_active?(70)
+    refute app.landing_active?(70)
+  end
+
+  def test_effects_draw_without_error_and_clear
+    app = app_with_window(620, 560)
+    RubyOS.wm.focused = app.window
+    Port.ticks = 20
+    app.key(KeyStub.new('right', '', false))
+    app.tick
+    assert app.flash_active?(20)
+    canvas = FakeCanvas.new
+    app.draw(canvas)
+    assert_operator canvas.calls, :>, 285
+    Port.ticks = 20 + ByteYMice::FX_TICKS
+    app.tick
+    refute app.flash_active?(Port.ticks)
+    app.draw(canvas)
+    assert_empty app.instance_variable_get(:@dirty_cells)
   end
 end

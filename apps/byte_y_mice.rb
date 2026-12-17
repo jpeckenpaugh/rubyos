@@ -978,6 +978,641 @@ class ByteYSteerer < ByteYEngine
   end
 end
 
+# UI-only palette and sprite drawing for Byte-Y-Mice. Everything here is
+# derived from the game state passed in; no rules or engine state live here.
+module ByteYArt
+  FLOOR_A = 0xFF151821
+  FLOOR_B = 0xFF191D28
+  FLOOR_DOT = 0xFF232838
+  WALL_A = 0xFF343B52
+  WALL_B = 0xFF56617F
+  WALL_SHADOW = 0xFF232838
+  WALL_INNER = 0x22FFFFFF
+
+  MOUSE_COLOR = 0xFFF472B6
+  MOUSE_LIGHT = 0xFFFBCFE8
+  MOUSE_DARK = 0xFFBE185D
+  CRUMB_COLOR = 0xFFE7D3B3
+  CRUMB_LIGHT = 0xFFFFF7E8
+  CRUMB_DARK = 0xFF9A7B56
+  CHEESE_COLOR = 0xFFFBBF24
+  CHEESE_LIGHT = 0xFFFDE68A
+  CHEESE_DARK = 0xFFB45309
+
+  SHIELD_COLOR = 0xFF38BDF8
+  SHIELD_LIGHT = 0xFFBAE6FD
+  SHIELD_DARK = 0xFF0369A1
+  SHIELD_HALO = 0x5538BDF8
+  SPEED_COLOR = 0xFFA3E635
+  SPEED_LIGHT = 0xFFD9F99D
+  SPEED_DARK = 0xFF3F6212
+  SPEED_HALO = 0x55A3E635
+  BOOTS_COLOR = 0xFFC084FC
+  BOOTS_LIGHT = 0xFFE9D5FF
+  BOOTS_DARK = 0xFF7E22CE
+  BOOTS_HALO = 0x55C084FC
+
+  FRIEND_COLOR = 0xFF86EFAC
+  CAT_COLOR = 0xFFFB923C
+  CAT_LIGHT = 0xFFFED7AA
+  CAT_DARK = 0xFF9A3412
+  SCARED_CAT_COLOR = 0xFF93C5FD
+  SCARED_CAT_LIGHT = 0xFFDBEAFE
+  SCARED_CAT_DARK = 0xFF3B82F6
+  DOG_COLOR = 0xFFFACC15
+  DOG_LIGHT = 0xFFFEF08A
+  DOG_DARK = 0xFF854D0E
+  SQUIRREL_COLOR = 0xFFB45309
+  SQUIRREL_TAIL = 0xFFF59E0B
+  SQUIRREL_LIGHT = 0xFFFCD34D
+  SQUIRREL_DARK = 0xFF78350F
+  SNAKE_COLOR = 0xFF22C55E
+  SNAKE_LIGHT = 0xFF86EFAC
+  SNAKE_DARK = 0xFF166534
+  HAWK_COLOR = 0xFFD946EF
+  HAWK_LIGHT = 0xFFF0ABFC
+  HAWK_DARK = 0xFF86198F
+  OWL_COLOR = 0xFF60A5FA
+  OWL_LIGHT = 0xFFBFDBFE
+  OWL_DARK = 0xFF1E40AF
+  EYE_COLOR = 0xFF111827
+  WHITE = 0xFFF8FAFC
+  BEAK_COLOR = 0xFFFDE047
+  TONGUE_COLOR = 0xFFFB7185
+
+  def self.draw_wall(canvas, x, y, size)
+    if size < 8
+      canvas.fill(x, y, size, size, WALL_A)
+      return
+    end
+    radius = [size / 5, 2].max
+    canvas.fill(x, y, size, size, FLOOR_B)
+    canvas.rrect(x + 1, y + 1, size - 2, size - 2, radius, WALL_A)
+    if size >= 10
+      canvas.fill(x + 3, y + 2, size - 6, 1, WALL_B)
+      canvas.fill(x + 3, y + size - 3, size - 6, 1, WALL_SHADOW)
+    end
+    canvas.rrect_line(x + 2, y + 2, size - 4, size - 4, [radius - 1, 1].max, WALL_INNER) if size >= 16
+  end
+
+  def self.draw_floor(canvas, x, y, size, pos)
+    checker = (((pos % ByteYGame::COLS) + (pos / ByteYGame::COLS)) & 1) == 0
+    canvas.fill(x, y, size, size, checker ? FLOOR_A : FLOOR_B)
+    canvas.fill(x + (size / 2), y + (size / 2), 1, 1, FLOOR_DOT) if size >= 16
+  end
+
+  def self.bob_offset(phase, pos, span)
+    wave = (phase + (pos % span)) & 7
+    wave < 2 || wave > 5 ? -1 : 0
+  end
+
+  def self.pulse_high?(phase, pos, span)
+    ((phase + (pos % span)) & 7) < 4
+  end
+
+  def self.draw_pickup(canvas, cell, x, y, size, phase, pos)
+    cx = x + (size / 2)
+    cy = y + (size / 2)
+    case cell
+    when ByteYGame::CRUMB then draw_crumb(canvas, cx, cy, size, phase, pos)
+    when ByteYGame::CHEESE then draw_cheese(canvas, cx, cy, size, phase, pos)
+    when ByteYGame::SHIELD, ByteYGame::SPEED, ByteYGame::BOOTS
+      draw_powerup(canvas, cell, cx, cy, size, phase, pos)
+    end
+  end
+
+  def self.draw_crumb(canvas, cx, cy, size, phase, pos)
+    if size < 8
+      canvas.circle(cx, cy, [size / 3, 1].max, CRUMB_COLOR)
+      return
+    end
+    r = [size / 6, 1].max
+    cy += bob_offset(phase, pos, 4)
+    canvas.circle(cx + 1, cy + 1, r, CRUMB_DARK)
+    canvas.circle(cx, cy, r, CRUMB_COLOR)
+    canvas.circle(cx - (r / 3), cy - (r / 3), [r / 2, 1].max, CRUMB_LIGHT) if size >= 14
+    canvas.circle(cx + r, cy - (r / 2), [r / 2, 1].max, CRUMB_COLOR) if size >= 18
+  end
+
+  def self.draw_cheese(canvas, cx, cy, size, phase, pos)
+    if size < 8
+      canvas.fill(cx - 1, cy - 1, 2, 2, CHEESE_COLOR)
+      return
+    end
+    cy += bob_offset(phase, pos, 3)
+    r = [size / 3, 2].max
+    if size >= 14
+      canvas.tri(cx - r, cy + (r / 2) + 1, cx + r, cy + (r / 2) + 1, cx, cy - r + 1, CHEESE_DARK)
+      canvas.tri(cx - r, cy + (r / 2), cx + r, cy + (r / 2), cx, cy - r, CHEESE_COLOR)
+      canvas.tri(cx - (r / 2), cy + (r / 6), cx + (r / 2), cy + (r / 6), cx, cy - (r / 2), CHEESE_LIGHT)
+      hole = [r / 3, 1].max
+      canvas.circle(cx - (r / 2), cy + (r / 4), hole, CHEESE_DARK)
+      canvas.circle(cx + (r / 3), cy + (r / 3), hole, CHEESE_DARK)
+    else
+      canvas.tri(cx - r, cy + (r / 2), cx + r, cy + (r / 2), cx, cy - r, CHEESE_COLOR)
+    end
+  end
+
+  def self.pickup_color(cell)
+    case cell
+    when ByteYGame::SHIELD then SHIELD_COLOR
+    when ByteYGame::SPEED then SPEED_COLOR
+    else BOOTS_COLOR
+    end
+  end
+
+  def self.pickup_halo(cell)
+    case cell
+    when ByteYGame::SHIELD then SHIELD_HALO
+    when ByteYGame::SPEED then SPEED_HALO
+    else BOOTS_HALO
+    end
+  end
+
+  def self.draw_powerup(canvas, cell, cx, cy, size, phase, pos)
+    cy += bob_offset(phase, pos, 3)
+    color = pickup_color(cell)
+    if size < 8
+      canvas.circle(cx, cy, [size / 3, 1].max, color)
+      return
+    end
+    r = [size / 4, 2].max
+    canvas.circle(cx, cy, r + (pulse_high?(phase, pos, 3) ? 2 : 1), pickup_halo(cell)) if size >= 12
+    if size < 12
+      canvas.circle(cx, cy, r, color)
+      canvas.fill(cx - 1, cy - 1, 1, 1, WHITE)
+      return
+    end
+    case cell
+    when ByteYGame::SHIELD then draw_shield_shape(canvas, cx, cy, r)
+    when ByteYGame::SPEED then draw_speed_shape(canvas, cx, cy, r)
+    else draw_boots_shape(canvas, cx, cy, r)
+    end
+  end
+
+  def self.draw_shield_shape(canvas, cx, cy, r)
+    edge = [r / 2, 2].max
+    body_h = r + (r / 2)
+    canvas.rrect(cx - r, cy - r, 2 * r, body_h, edge, SHIELD_DARK)
+    canvas.tri(cx - r, cy + (r / 2), cx + r, cy + (r / 2), cx, cy + r, SHIELD_DARK)
+    canvas.rrect(cx - r + 1, cy - r + 1, (2 * r) - 2, body_h - 1, [r / 2, 1].max, SHIELD_COLOR)
+    canvas.tri(cx - r + 2, cy + (r / 2), cx + r - 2, cy + (r / 2), cx, cy + r - 1, SHIELD_COLOR)
+    return if r < 4
+
+    canvas.fill(cx - 1, cy - (r / 2), 2, r, SHIELD_LIGHT)
+    canvas.fill(cx - (r / 2), cy - 1, r, 2, SHIELD_LIGHT)
+  end
+
+  def self.draw_speed_shape(canvas, cx, cy, r)
+    canvas.tri(cx + (r / 2), cy - r, cx - r, cy + (r / 5), cx + (r / 6), cy + (r / 5), SPEED_DARK)
+    canvas.tri(cx - (r / 2), cy + r, cx + r, cy - (r / 5), cx - (r / 6), cy - (r / 5), SPEED_DARK)
+    canvas.tri(cx + (r / 2) - 1, cy - r + 1, cx - r + 2, cy + (r / 5) - 1, cx + (r / 6) - 1, cy + (r / 5) - 1,
+               SPEED_COLOR)
+    canvas.tri(cx - (r / 2) + 1, cy + r - 1, cx + r - 2, cy - (r / 5) + 1, cx - (r / 6) + 1, cy - (r / 5) + 1,
+               SPEED_LIGHT)
+  end
+
+  def self.draw_boots_shape(canvas, cx, cy, r)
+    shaft = [r, 2].max
+    canvas.rrect(cx - (r / 2), cy - r, shaft, r + (r / 3), [r / 4, 1].max, BOOTS_COLOR)
+    canvas.rrect(cx - (r / 2), cy + (r / 3), r + (r / 2), (2 * r) / 3, [r / 4, 1].max, BOOTS_COLOR)
+    canvas.fill(cx - (r / 2), cy - r, shaft, [r / 3, 1].max, BOOTS_LIGHT)
+    canvas.fill(cx + (r / 4), cy + ((2 * r) / 3), [r / 2, 1].max, 1, BOOTS_DARK)
+    canvas.fill(cx - (r / 2), cy + (r / 2), [r / 3, 1].max, 1, BOOTS_DARK)
+  end
+
+  def self.draw_mouse(canvas, x, y, size, dir, squash)
+    cx = x + (size / 2)
+    cy = y + (size / 2)
+    if size < 8
+      canvas.circle(cx, cy, [size / 3, 1].max, MOUSE_COLOR)
+      return
+    end
+    r = [size / 4, 2].max
+    side = dir == ByteYGame::LEFT ? 1 : -1
+    ByteYBeasts.draw_side_tail(canvas, cx + (side * r), cy + (r / 2), side, r, MOUSE_DARK) if size >= 12
+    draw_mouse_feet(canvas, cx, cy, r) if size >= 16
+    draw_mouse_ears(canvas, cx, cy, size, r)
+    if squash
+      canvas.rrect(cx - r - 1, cy - r + 1, (2 * r) + 2, (2 * r) - 2, [r - 1, 1].max, MOUSE_COLOR)
+    else
+      canvas.circle(cx, cy, r, MOUSE_COLOR)
+    end
+    ByteYBeasts.draw_eyes(canvas, cx, cy - (r / 5), size, [r / 3, 2].max)
+    canvas.fill(cx - 1, cy + (r / 4), 2, 1, MOUSE_DARK) if size >= 12
+  end
+
+  def self.draw_mouse_feet(canvas, cx, cy, r)
+    foot = [r / 4, 1].max
+    canvas.circle(cx - (r / 2), cy + r - 1, foot, MOUSE_DARK)
+    canvas.circle(cx + (r / 2), cy + r - 1, foot, MOUSE_DARK)
+  end
+
+  def self.draw_mouse_ears(canvas, cx, cy, size, r)
+    ear_r = [size / 10, 1].max
+    ear_dx = [r - 1, 2].max
+    ear_y = cy - (r / 2)
+    canvas.circle(cx - ear_dx, ear_y, ear_r, MOUSE_COLOR)
+    canvas.circle(cx + ear_dx, ear_y, ear_r, MOUSE_COLOR)
+    return unless size >= 16
+
+    inner = [ear_r / 2, 1].max
+    canvas.circle(cx - ear_dx, ear_y, inner, MOUSE_LIGHT)
+    canvas.circle(cx + ear_dx, ear_y, inner, MOUSE_LIGHT)
+  end
+
+  def self.draw_friend_ring(canvas, x, y, size)
+    radius = [size / 4, 2].max
+    canvas.rrect_line(x + 1, y + 1, size - 2, size - 2, radius, FRIEND_COLOR)
+  end
+
+  def self.draw_flash(canvas, x, y, size, color, phase)
+    return if phase <= 0 || size < 8
+
+    alpha = 230 - (phase * 55)
+    ring = (color & 0xFFFFFF) | (alpha << 24)
+    inset = 0
+    inset = 3 if phase == 1
+    inset = 1 if phase == 2
+    radius = [size / 4, 3].max
+    canvas.rrect_line(x + inset, y + inset, size - (2 * inset), size - (2 * inset), radius, ring)
+  end
+
+  def self.draw_landing(canvas, x, y, size, phase)
+    return if phase <= 0 || size < 10
+
+    cx = x + (size / 2)
+    cy = y + (size / 2)
+    alpha = 210 - (phase * 60)
+    dust = (CRUMB_LIGHT & 0xFFFFFF) | (alpha << 24)
+    spread = [size / 4, 2].max + phase
+    puff = [size / 12, 1].max
+    rise = (phase - 1)
+    canvas.circle(cx - spread, cy + (size / 5) - rise, puff, dust)
+    canvas.circle(cx + spread, cy + (size / 5) - rise, puff, dust)
+    canvas.circle(cx - (spread / 2), cy + (size / 3) - rise, [puff - 1, 1].max, dust)
+    canvas.circle(cx + (spread / 2), cy + (size / 3) - rise, [puff - 1, 1].max, dust)
+  end
+end
+
+# Creature sprites for Byte-Y-Mice, using the shared palette in ByteYArt.
+module ByteYBeasts
+  include ByteYArt
+
+  def self.creature_color(kind, scared)
+    case kind
+    when ByteYGame::CAT then scared ? SCARED_CAT_COLOR : CAT_COLOR
+    when ByteYGame::DOG then DOG_COLOR
+    when ByteYGame::SQUIRREL then SQUIRREL_COLOR
+    when ByteYGame::SNAKE then SNAKE_COLOR
+    when ByteYGame::HAWK then HAWK_COLOR
+    else OWL_COLOR
+    end
+  end
+
+  def self.draw_ghost(canvas, kind, scared, x, y, size)
+    cx = x + (size / 2)
+    cy = y + (size / 2)
+    r = [size / 4, 1].max
+    canvas.circle(cx, cy, r, 0x55303040)
+    canvas.circle(cx, cy, [r / 2, 1].max, creature_color(kind, scared))
+  end
+
+  def self.draw_creature(canvas, kind, x, y, size, dir, scared, friendly)
+    case kind
+    when ByteYGame::CAT then draw_cat(canvas, x, y, size, dir, scared)
+    when ByteYGame::DOG then draw_dog(canvas, x, y, size, dir)
+    when ByteYGame::SQUIRREL then draw_squirrel(canvas, x, y, size, dir)
+    when ByteYGame::SNAKE then draw_snake(canvas, x, y, size, dir)
+    when ByteYGame::HAWK then draw_hawk(canvas, x, y, size)
+    else draw_owl(canvas, x, y, size)
+    end
+    ByteYArt.draw_friend_ring(canvas, x, y, size) if friendly && size >= 10
+  end
+
+  def self.draw_tiny_creature(canvas, x, y, size, color)
+    canvas.circle(x + (size / 2), y + (size / 2), [size / 3, 1].max, color)
+  end
+
+  def self.draw_cat(canvas, x, y, size, dir, scared)
+    cx = x + (size / 2)
+    cy = y + (size / 2)
+    color = scared ? SCARED_CAT_COLOR : CAT_COLOR
+    light = scared ? SCARED_CAT_LIGHT : CAT_LIGHT
+    dark = scared ? SCARED_CAT_DARK : CAT_DARK
+    if size < 8
+      draw_tiny_creature(canvas, x, y, size, color)
+      return
+    end
+    r = [size / 4, 2].max
+    side = dir == ByteYGame::LEFT ? 1 : -1
+    draw_side_tail(canvas, cx + (side * r), cy + (r / 2), side, r, dark) if size >= 12
+    inner = size >= 16 ? light : color
+    draw_cat_ears(canvas, cx, cy, r, color, inner)
+    canvas.circle(cx, cy, r, color)
+    if scared
+      draw_wide_eyes(canvas, cx - (r / 2), cx + (r / 2), cy - (r / 5), [r / 2, 2].max)
+    else
+      ByteYBeasts.draw_eyes(canvas, cx, cy - (r / 5), size, [r / 3, 2].max)
+    end
+    canvas.fill(cx - 1, cy + (r / 4), 2, 1, dark) if size >= 12
+    draw_whiskers(canvas, cx, cy + (r / 4), r, light) if size >= 20
+  end
+
+  def self.draw_cat_ears(canvas, cx, cy, r, color, light)
+    ear_y = cy - (r / 2)
+    canvas.tri(cx - r + 1, ear_y, cx - (r / 3), ear_y, cx - r + (r / 4) + 1, cy - r, color)
+    canvas.tri(cx + r - 1, ear_y, cx + (r / 3), ear_y, cx + r - (r / 4) - 1, cy - r, color)
+    canvas.tri(cx - r + 2, ear_y, cx - (r / 2), ear_y, cx - r + (r / 4) + 1, cy - r + 1, light)
+    canvas.tri(cx + r - 2, ear_y, cx + (r / 2), ear_y, cx + r - (r / 4) - 1, cy - r + 1, light)
+  end
+
+  def self.draw_side_tail(canvas, start_x, start_y, side, r, color)
+    mid_x = start_x + (side * ((r / 2) + 1))
+    canvas.line(start_x, start_y, mid_x, start_y - (r / 4), color)
+    canvas.line(mid_x, start_y - (r / 4), mid_x, start_y - (r / 2) - 1, color)
+  end
+
+  def self.draw_whiskers(canvas, cx, cy, r, color)
+    canvas.line(cx - r + 2, cy, cx - r - 2, cy - (r / 6), color)
+    canvas.line(cx + r - 2, cy, cx + r + 2, cy - (r / 6), color)
+  end
+
+  def self.draw_eyes(canvas, cx, cy, size, spread)
+    eye = [size / 14, 1].max
+    canvas.fill(cx - spread, cy, eye, eye, EYE_COLOR)
+    canvas.fill(cx + spread - eye, cy, eye, eye, EYE_COLOR)
+  end
+
+  def self.draw_wide_eyes(canvas, left, right, cy, radius)
+    canvas.circle(left, cy, radius, WHITE)
+    canvas.circle(right, cy, radius, WHITE)
+    pupil = [radius / 2, 1].max
+    canvas.circle(left, cy, pupil, EYE_COLOR)
+    canvas.circle(right, cy, pupil, EYE_COLOR)
+  end
+
+  def self.draw_dog(canvas, x, y, size, dir)
+    cx = x + (size / 2)
+    cy = y + (size / 2)
+    if size < 8
+      draw_tiny_creature(canvas, x, y, size, DOG_COLOR)
+      return
+    end
+    r = [size / 4, 2].max
+    side = dir == ByteYGame::LEFT ? 1 : -1
+    canvas.line(cx - (side * r), cy, cx - (side * (r + 2)), cy - (r / 2), DOG_DARK) if size >= 12
+    ear = [r / 2, 2].max
+    canvas.circle(cx - r + 1, cy - (r / 5), ear, DOG_DARK)
+    canvas.circle(cx + r - 1, cy - (r / 5), ear, DOG_DARK)
+    canvas.circle(cx, cy, r, DOG_COLOR)
+    if size >= 12
+      canvas.circle(cx, cy + (r / 3), [(r / 2) + 1, 2].max, DOG_LIGHT)
+      canvas.fill(cx - 1, cy + (r / 2), 2, 2, EYE_COLOR)
+    end
+    draw_eyes(canvas, cx, cy - (r / 4), size, [r / 3, 2].max)
+  end
+
+  def self.draw_squirrel(canvas, x, y, size, dir)
+    cx = x + (size / 2)
+    cy = y + (size / 2)
+    if size < 8
+      draw_tiny_creature(canvas, x, y, size, SQUIRREL_COLOR)
+      return
+    end
+    r = [size / 5, 2].max
+    side = dir == ByteYGame::LEFT ? 1 : -1
+    body_x = cx - (side * (r / 3))
+    draw_squirrel_tail(canvas, cx + (side * r), cy, r, side)
+    canvas.tri(body_x - (r / 2), cy - (r / 2), body_x - (r / 4), cy - (r / 2), body_x - (r / 3), cy - r - 1,
+               SQUIRREL_COLOR)
+    canvas.tri(body_x + (r / 2), cy - (r / 2), body_x + (r / 4), cy - (r / 2), body_x + (r / 3), cy - r - 1,
+               SQUIRREL_COLOR)
+    canvas.circle(body_x, cy + (r / 5), [r - 1, 2].max, SQUIRREL_COLOR)
+    canvas.circle(body_x, cy + (r / 3), [r / 3, 1].max, SQUIRREL_LIGHT) if size >= 16
+    draw_eyes(canvas, body_x, cy, size, [r / 3, 2].max)
+    canvas.fill(body_x - 1, cy + (r / 3), 2, 1, SQUIRREL_DARK) if size >= 12
+  end
+
+  def self.draw_squirrel_tail(canvas, tail_x, cy, r, side)
+    tail_r = [r + (r / 3), 3].max
+    canvas.circle(tail_x, cy - (r / 3), tail_r, SQUIRREL_DARK)
+    canvas.circle(tail_x, cy - (r / 3), tail_r - 1, SQUIRREL_TAIL)
+    canvas.circle(tail_x + side, cy - (r / 2), [tail_r / 2, 1].max, SQUIRREL_LIGHT)
+  end
+
+  def self.draw_snake(canvas, x, y, size, dir)
+    cx = x + (size / 2)
+    cy = y + (size / 2)
+    if size < 8
+      draw_tiny_creature(canvas, x, y, size, SNAKE_COLOR)
+      return
+    end
+    side = dir == ByteYGame::LEFT ? -1 : 1
+    dx = [size / 3, 2].max
+    amp = [size / 7, 1].max
+    r = [size / 10, 1].max
+    x0 = cx - (side * dx)
+    x1 = cx - (side * (dx / 3))
+    x2 = cx + (side * (dx / 2))
+    x3 = cx + (side * dx)
+    draw_snake_body(canvas, x0, cy, x1, cy - amp, x2, cy + amp, x3, cy, r)
+    head_r = r + 1
+    canvas.circle(x3, cy, head_r, SNAKE_COLOR)
+    canvas.circle(x3, cy, [head_r - 1, 1].max, SNAKE_LIGHT) if size >= 12
+    eye = [size / 14, 1].max
+    canvas.fill(x3 + (side * (head_r / 2)) - (eye / 2), cy - (head_r / 2), eye, eye, EYE_COLOR)
+    return unless size >= 18
+
+    canvas.line(x3 + (side * head_r), cy, x3 + (side * (head_r + 3)), cy, TONGUE_COLOR)
+  end
+
+  def self.draw_snake_body(canvas, x0, y0, x1, y1, x2, y2, x_end, y_end, r)
+    canvas.line(x0, y0, x1, y1, SNAKE_COLOR)
+    canvas.line(x1, y1, x2, y2, SNAKE_COLOR)
+    canvas.line(x2, y2, x_end, y_end, SNAKE_COLOR)
+    canvas.circle(x0, y0, r, SNAKE_COLOR)
+    canvas.circle(x1, y1, r, SNAKE_COLOR)
+    canvas.circle(x2, y2, r, SNAKE_COLOR)
+    canvas.circle(x1, y1, [r / 2, 1].max, SNAKE_LIGHT) if r >= 2
+  end
+
+  def self.draw_hawk(canvas, x, y, size)
+    cx = x + (size / 2)
+    cy = y + (size / 2)
+    if size < 8
+      draw_tiny_creature(canvas, x, y, size, HAWK_COLOR)
+      return
+    end
+    r = [size / 7, 2].max
+    span = [(size * 2) / 5, 4].max
+    draw_hawk_wing(canvas, cx, cy, span, -1, size)
+    draw_hawk_wing(canvas, cx, cy, span, 1, size)
+    canvas.circle(cx, cy, r, HAWK_DARK)
+    canvas.circle(cx, cy - 1, r, HAWK_COLOR)
+    head_r = [r - 1, 1].max
+    head_y = cy - (r / 2) - 1
+    canvas.circle(cx, head_y, head_r, HAWK_LIGHT)
+    return unless size >= 14
+
+    eye = [size / 16, 1].max
+    eye_dx = [head_r / 2, 1].max
+    canvas.fill(cx - eye_dx - 1, head_y - (eye / 2), eye, eye, EYE_COLOR)
+    canvas.fill(cx + eye_dx, head_y - (eye / 2), eye, eye, EYE_COLOR)
+    canvas.tri(cx - 2, head_y + head_r - 1, cx + 2, head_y + head_r - 1, cx, head_y + head_r + 3, BEAK_COLOR)
+  end
+
+  def self.draw_hawk_wing(canvas, cx, cy, span, side, size)
+    tip_x = cx + (side * span)
+    canvas.tri(cx, cy - 1, tip_x, cy - (size / 4), cx + (side * (span / 2)), cy + (size / 6), HAWK_DARK)
+    canvas.tri(cx, cy - 1, tip_x - (side * 2), cy - (size / 5), cx + (side * (span / 2)), cy + (size / 12),
+               HAWK_COLOR)
+  end
+
+  def self.draw_owl(canvas, x, y, size)
+    cx = x + (size / 2)
+    cy = y + (size / 2)
+    if size < 8
+      draw_tiny_creature(canvas, x, y, size, OWL_COLOR)
+      return
+    end
+    r = [size / 4, 2].max
+    draw_owl_tuft(canvas, cx - r + 1, cy - (r / 2), r, -1)
+    draw_owl_tuft(canvas, cx + r - 1, cy - (r / 2), r, 1)
+    canvas.circle(cx - (r - 2), cy + (r / 4), [r / 2, 2].max, OWL_DARK)
+    canvas.circle(cx + (r - 2), cy + (r / 4), [r / 2, 2].max, OWL_DARK)
+    canvas.circle(cx, cy, r, OWL_COLOR)
+    canvas.circle(cx, cy + (r / 3), [r / 2, 1].max, OWL_LIGHT) if size >= 14
+    draw_owl_eyes(canvas, cx, cy - (r / 5), r)
+    return unless size >= 14
+
+    beak_y = cy + (r / 6)
+    canvas.tri(cx - 2, beak_y, cx + 2, beak_y, cx, beak_y + 3, BEAK_COLOR)
+  end
+
+  def self.draw_owl_tuft(canvas, base_x, base_y, r, side)
+    width = [r / 2, 2].max
+    canvas.tri(base_x, base_y, base_x - (side * width), base_y, base_x - side, base_y - (r + 1), OWL_DARK)
+  end
+
+  def self.draw_owl_eyes(canvas, cx, eye_y, r)
+    eye_r = r >= 5 ? r / 2 : 1
+    eye_dx = [r / 2, 2].max
+    if eye_r >= 2
+      canvas.circle(cx - eye_dx, eye_y, eye_r, WHITE)
+      canvas.circle(cx + eye_dx, eye_y, eye_r, WHITE)
+    end
+    canvas.circle(cx - eye_dx, eye_y, [eye_r / 2, 1].max, EYE_COLOR)
+    canvas.circle(cx + eye_dx, eye_y, [eye_r / 2, 1].max, EYE_COLOR)
+  end
+end
+
+# Compact HUD chips and badges for Byte-Y-Mice, drawn with Theme surfaces and
+# the same palette as the board sprites.
+module ByteYHud
+  def self.draw_chips(canvas, x, y, room, compact, game, cheese)
+    h = compact ? 16 : 28
+    pad = compact ? 4 : 7
+    gap = compact ? 4 : 5
+    full = !compact && room >= 330
+    crumbs = game.crumbs_remaining - cheese
+    x = draw_score_chip(canvas, x, y, h, pad, compact, game.score)
+    x = draw_lives_chip(canvas, x + gap, y, h, pad, compact, full, game.lives)
+    x = draw_crumb_chip(canvas, x + gap, y, h, pad, compact, full, crumbs)
+    draw_cheese_chip(canvas, x + gap, y, h, pad, compact, full, cheese)
+  end
+
+  def self.chip_box(canvas, x, y, w, h, compact)
+    radius = compact ? 4 : 7
+    canvas.rrect(x, y, w, h, radius, Theme::FIELD)
+    canvas.rrect_line(x, y, w, h, radius, compact ? Theme::BORDER : 0xFF303342)
+  end
+
+  def self.draw_score_chip(canvas, x, y, h, pad, compact, score)
+    label = compact ? score.to_s : "Score #{score}"
+    text_w = canvas.text_w(label, Gfx::SMALL)
+    w = (pad * 2) + (compact ? 9 : 12) + text_w
+    chip_box(canvas, x, y, w, h, compact)
+    icon_r = compact ? 2 : 3
+    canvas.circle(x + pad + icon_r, y + (h / 2), icon_r, Theme::ACCENT)
+    canvas.text(x + pad + (compact ? 9 : 12), y + (compact ? 2 : 8), label, Theme::TEXT, Gfx::SMALL)
+    x + w
+  end
+
+  def self.pips_width(lives, compact)
+    return 0 if lives <= 0
+
+    spacing = compact ? 5 : 8
+    radius = compact ? 2 : 3
+    ((lives - 1) * spacing) + (radius * 2)
+  end
+
+  def self.draw_lives_chip(canvas, x, y, h, pad, compact, full, lives)
+    shown = lives > 5 ? 5 : lives
+    label_w = full ? canvas.text_w('Lives', Gfx::SMALL) + 4 : 0
+    w = (pad * 2) + label_w + pips_width(shown, compact)
+    chip_box(canvas, x, y, w, h, compact)
+    text_x = x + pad
+    if full
+      canvas.text(text_x, y + 8, 'Lives', Theme::TEXT, Gfx::SMALL)
+      text_x += label_w
+    end
+    draw_pips(canvas, text_x, y + (h / 2), shown, compact)
+    x + w
+  end
+
+  def self.draw_pips(canvas, x, cy, count, compact)
+    spacing = compact ? 5 : 8
+    radius = compact ? 2 : 3
+    index = 0
+    while index < count
+      canvas.circle(x + radius + (index * spacing), cy, radius, ByteYArt::MOUSE_COLOR)
+      index += 1
+    end
+  end
+
+  def self.draw_crumb_chip(canvas, x, y, h, pad, compact, full, crumbs)
+    label = full ? "Crumbs #{crumbs}" : crumbs.to_s
+    text_w = canvas.text_w(label, Gfx::SMALL)
+    icon_w = compact ? 7 : 10
+    w = (pad * 2) + icon_w + text_w
+    chip_box(canvas, x, y, w, h, compact)
+    icon_x = x + pad + (compact ? 3 : 4)
+    icon_cy = y + (h / 2)
+    canvas.circle(icon_x, icon_cy, compact ? 2 : 3, ByteYArt::CRUMB_COLOR)
+    canvas.fill(icon_x - 1, icon_cy - 1, 1, 1, ByteYArt::CRUMB_LIGHT)
+    canvas.text(x + pad + icon_w, y + (compact ? 2 : 8), label, Theme::TEXT, Gfx::SMALL)
+    x + w
+  end
+
+  def self.draw_cheese_chip(canvas, x, y, h, pad, compact, full, cheese)
+    label = full ? "Cheese #{cheese}" : cheese.to_s
+    text_w = canvas.text_w(label, Gfx::SMALL)
+    icon_w = compact ? 8 : 11
+    w = (pad * 2) + icon_w + text_w
+    chip_box(canvas, x, y, w, h, compact)
+    icon_cx = x + pad + (compact ? 4 : 5)
+    icon_cy = y + (h / 2)
+    draw_cheese_icon(canvas, icon_cx, icon_cy, compact ? 4 : 5)
+    canvas.text(x + pad + icon_w, y + (compact ? 2 : 8), label, Theme::TEXT, Gfx::SMALL)
+    x + w
+  end
+
+  def self.draw_cheese_icon(canvas, cx, cy, r)
+    canvas.tri(cx - r, cy + (r / 2), cx + r, cy + (r / 2), cx, cy - r, ByteYArt::CHEESE_COLOR)
+    canvas.fill(cx - 1, cy, 2, 1, ByteYArt::CHEESE_DARK) if r >= 5
+  end
+
+  def self.draw_power_badge(canvas, right, label, color)
+    w = canvas.text_w(label, Gfx::SMALL) + 24
+    x = right - w
+    canvas.rrect(x, 37, w, 19, 9, Theme::FIELD)
+    canvas.circle(x + 9, 46, 3, color)
+    canvas.text(x + 15, 41, label, color, Gfx::SMALL)
+    x - 5
+  end
+end
+
 # The native RubyOS interface for Byte-Y-Mice. It owns one ByteYGame, queues
 # key actions, pumps at most MAX_STEPS_PER_FRAME actions per frame (never in
 # draw), and repaints only the cells that changed on the last tick.
@@ -990,30 +1625,9 @@ class ByteYMice < App
   BUTTON_GAP = 8
   MAX_QUEUE = 8
   MAX_STEPS_PER_FRAME = 2
-
-  FLOOR_A = 0xFF151821
-  FLOOR_B = 0xFF191D28
-  WALL_A = 0xFF343B52
-  WALL_B = 0xFF454F6E
-  MOUSE_COLOR = 0xFFF472B6
-  MOUSE_EAR = 0xFFFBCFE8
-  CRUMB_COLOR = 0xFFE7D3B3
-  CHEESE_COLOR = 0xFFF59E0B
-  SHIELD_COLOR = 0xFF38BDF8
-  SPEED_COLOR = 0xFFA3E635
-  BOOTS_COLOR = 0xFFC084FC
-  FRIEND_COLOR = 0xFF86EFAC
-  CAT_COLOR = 0xFFFB923C
-  SCARED_CAT_COLOR = 0xFF93C5FD
-  DOG_COLOR = 0xFFFACC15
-  SQUIRREL_COLOR = 0xFFB45309
-  SNAKE_COLOR = 0xFF22C55E
-  HAWK_COLOR = 0xFFD946EF
-  OWL_COLOR = 0xFF60A5FA
-  EYE_COLOR = 0xFF111827
-  CREATURE_GLYPHS = %w[C D Q N H O].freeze
-  CREATURE_COLORS = [CAT_COLOR, DOG_COLOR, SQUIRREL_COLOR, SNAKE_COLOR, HAWK_COLOR, OWL_COLOR].freeze
-  PICKUP_GLYPHS = { 4 => 'S', 5 => 'V', 6 => 'J' }.freeze
+  ANIM_TICKS = 10
+  FX_TICKS = 24
+  LAND_TICKS = 18
 
   attr_reader :game, :seed
 
@@ -1037,6 +1651,14 @@ class ByteYMice < App
     @dirty_cells = []
     @dirty_mark = Array.new(ByteYGame::CELLS, false)
     @old_creature_pos = Array.new(ByteYGame::MAX_CREATURES, 0)
+    @anim_next = 0
+    @fx_pos = -1
+    @fx_start = 0
+    @fx_color = 0
+    @fx_shown = false
+    @land_pos = -1
+    @land_start = 0
+    @land_shown = false
   end
 
   # ---- actions ----
@@ -1050,8 +1672,21 @@ class ByteYMice < App
     @redraw_all = true
     @dirty_cells.clear
     @dirty_mark.fill(false)
+    reset_animations
     header_changed
   end
+
+  def reset_animations
+    @anim_next = 0
+    @fx_pos = -1
+    @land_pos = -1
+    @fx_start = 0
+    @land_start = 0
+    @fx_shown = false
+    @land_shown = false
+  end
+
+  def closed = reset_animations
 
   def queue_action(action)
     return if @game.over? || @queue.size >= MAX_QUEUE
@@ -1084,14 +1719,43 @@ class ByteYMice < App
   end
 
   def read_events
+    now = Port.ticks
     index = 0
     while index < @game.event_count
       event = @game.event_at(index)
       mark_dirty(event.pos) if event.pos >= 0
+      trigger_event_fx(event, now)
       text = event_message(event)
       @message = text unless text.empty?
       index += 1
     end
+  end
+
+  def trigger_event_fx(event, now)
+    case event.kind
+    when :jumped
+      @land_pos = event.pos
+      @land_start = now
+      @land_shown = true
+      mark_dirty(event.pos)
+    when :ate_crumb then start_flash(event.pos, ByteYArt::CRUMB_COLOR, now)
+    when :ate_cheese then start_flash(event.pos, ByteYArt::CHEESE_LIGHT, now)
+    when :got_speed then start_flash(event.pos, ByteYArt::SPEED_COLOR, now)
+    when :got_boots then start_flash(event.pos, ByteYArt::BOOTS_COLOR, now)
+    when :got_shield, :shield_absorbed then start_flash(event.pos, ByteYArt::SHIELD_COLOR, now)
+    when :hit_by then start_flash(event.pos, 0xFFFF4D6D, now)
+    when :bit_cat, :friend_nudge then start_flash(event.pos, ByteYArt::FRIEND_COLOR, now)
+    end
+  end
+
+  def start_flash(pos, color, now)
+    return if pos < 0
+
+    @fx_pos = pos
+    @fx_start = now
+    @fx_color = color
+    @fx_shown = true
+    mark_dirty(pos)
   end
 
   def event_message(event)
@@ -1134,6 +1798,64 @@ class ByteYMice < App
       steps += 1
     end
     @queue.clear if @game.over?
+    update_animations
+  end
+
+  def update_animations
+    now = Port.ticks
+    return if now < @anim_next
+
+    @anim_next = now + ANIM_TICKS
+    dirty = false
+    pos = 0
+    while pos < ByteYGame::CELLS
+      if @game.cell(pos) >= ByteYGame::CRUMB
+        mark_dirty(pos)
+        dirty = true
+      end
+      pos += 1
+    end
+    dirty = true if mark_effect_dirty(now)
+    invalidate if dirty
+  end
+
+  def mark_effect_dirty(now)
+    dirty = false
+    fx = flash_active?(now)
+    if fx || @fx_shown
+      mark_dirty(@fx_pos) if @fx_pos >= 0
+      @fx_shown = fx
+      dirty = true
+    end
+    landing = landing_active?(now)
+    if landing || @land_shown
+      mark_dirty(@land_pos) if @land_pos >= 0
+      @land_shown = landing
+      dirty = true
+    end
+    dirty
+  end
+
+  def flash_active?(now)
+    @fx_pos >= 0 && now >= @fx_start && (now - @fx_start) < FX_TICKS
+  end
+
+  def landing_active?(now)
+    @land_pos >= 0 && now >= @land_start && (now - @land_start) < LAND_TICKS
+  end
+
+  def flash_phase(now)
+    return 0 unless flash_active?(now)
+
+    phase = (now - @fx_start) / (FX_TICKS / 3)
+    phase > 2 ? 3 : phase + 1
+  end
+
+  def landing_phase(now)
+    return 0 unless landing_active?(now)
+
+    phase = (now - @land_start) / (LAND_TICKS / 3)
+    phase > 2 ? 3 : phase + 1
   end
 
   def resized(_width, _height)
@@ -1303,6 +2025,8 @@ class ByteYMice < App
   # ---- drawing ----
 
   def draw(canvas)
+    @draw_now = Port.ticks
+    @draw_phase = (@draw_now / ANIM_TICKS) & 7
     if @redraw_all
       @redraw_all = false
       @dirty_cells.clear
@@ -1330,40 +2054,61 @@ class ByteYMice < App
   end
 
   def draw_board_base(canvas)
+    canvas.rrect(board_left - 3, board_top - 3, board_w + 6, board_h + 6, 6, 0xFF101119)
     canvas.rrect(board_left - 2, board_top - 2, board_w + 4, board_h + 4, 4, Theme::BORDER)
   end
 
   def draw_header(canvas)
     @header_stale = false
     canvas.fill(0, 0, width, header_h, Theme::PANEL)
+    canvas.fill(0, 0, width, 2, Theme::ACCENT)
     canvas.fill(0, header_h - 1, width, 1, Theme::BORDER)
     if compact?
-      line = "Score #{@game.score}  Lives #{@game.lives}  Crumbs #{@game.crumbs_remaining}"
-      UI.text_fit(canvas, margin, 5, line, width - (2 * margin), Theme::TEXT, Gfx::SMALL)
+      ByteYHud.draw_chips(canvas, margin, 4, width - (2 * margin), true, @game, cheese_left)
       draw_footer(canvas)
       return
     end
-    canvas.text(margin, 8, "Score #{@game.score}", Theme::TEXT, Gfx::TITLE)
-    UI.text_fit(canvas, margin, 42, stats_line, width - (2 * margin), Theme::DIM, Gfx::SMALL)
+    room = button_rect(WAIT_BUTTON)[0] - margin - 10
+    ByteYHud.draw_chips(canvas, margin, 10, room, false, @game, cheese_left)
     draw_buttons(canvas) if show_buttons?
+    draw_subtitle(canvas)
     draw_footer(canvas)
   end
 
-  def stats_line
-    line = "Lives #{@game.lives}  •  Crumbs #{@game.crumbs_remaining}  •  Demo · seed #{format('%X', @seed)}"
-    powers = powerup_line
-    line = "#{line}  •  #{powers}" unless powers.empty?
-    line = "#{line}  •  Paused" unless @focused
-    line
+  def cheese_left
+    count = 0
+    pos = 0
+    while pos < ByteYGame::CELLS
+      count += 1 if @game.cell(pos) == ByteYGame::CHEESE
+      pos += 1
+    end
+    count
   end
 
-  def powerup_line
-    parts = []
-    parts << "Bite #{@game.bite_back_ticks}" if @game.bite_back_ticks > 0
-    parts << "Shield #{@game.shield_ticks}" if @game.shield_ticks > 0
-    parts << "Speed #{@game.speed_ticks}" if @game.speed_ticks > 0
-    parts << "Jump #{@game.boots_charges}" if @game.boots_charges > 0
-    parts.join('  ')
+  def draw_subtitle(canvas)
+    right = draw_power_badges(canvas)
+    line = "Byte-Y-Mice  •  Demo · seed #{format('%X', @seed)}"
+    line = "#{line}  •  Paused" unless @focused
+    room = [right - margin - 8, 40].max
+    color = @focused ? Theme::DIM : Theme::YELLOW
+    UI.text_fit(canvas, margin, 44, line, room, color, Gfx::SMALL)
+  end
+
+  def draw_power_badges(canvas)
+    right = width - margin
+    if @game.boots_charges > 0
+      right = ByteYHud.draw_power_badge(canvas, right, "Jump #{@game.boots_charges}", ByteYArt::BOOTS_COLOR)
+    end
+    if @game.speed_ticks > 0
+      right = ByteYHud.draw_power_badge(canvas, right, "Speed #{@game.speed_ticks}", ByteYArt::SPEED_COLOR)
+    end
+    if @game.shield_ticks > 0
+      right = ByteYHud.draw_power_badge(canvas, right, "Shield #{@game.shield_ticks}", ByteYArt::SHIELD_COLOR)
+    end
+    if @game.bite_back_ticks > 0
+      right = ByteYHud.draw_power_badge(canvas, right, "Bite #{@game.bite_back_ticks}", ByteYArt::CAT_COLOR)
+    end
+    right
   end
 
   def draw_buttons(canvas)
@@ -1377,13 +2122,16 @@ class ByteYMice < App
 
   def draw_footer(canvas)
     top = height - footer_h
+    color = status_color
     canvas.fill(0, top, width, footer_h, Theme::WINDOW)
     canvas.fill(0, top, width, 1, Theme::BORDER) unless compact?
     if compact?
-      UI.text_fit(canvas, margin, top + 4, status_text, width - (2 * margin), status_color, Gfx::SMALL)
+      canvas.circle(margin + 2, top + 10, 2, color)
+      UI.text_fit(canvas, margin + 8, top + 4, status_text, width - (2 * margin) - 8, color, Gfx::SMALL)
       return
     end
-    UI.text_fit(canvas, margin, top + 6, status_text, width - (2 * margin), status_color, Gfx::UI)
+    canvas.circle(margin + 3, top + 14, 3, color)
+    UI.text_fit(canvas, margin + 12, top + 6, status_text, width - (2 * margin) - 12, color, Gfx::UI)
     hint = 'Arrows/WASD move  •  Space jump  •  J + direction  •  . wait  •  N new game'
     UI.text_fit(canvas, margin, top + 26, hint, width - (2 * margin), Theme::DIM, Gfx::SMALL)
   end
@@ -1413,125 +2161,35 @@ class ByteYMice < App
     size = cell_size
     cell = @game.cell(pos)
     if cell == ByteYGame::WALL
-      draw_wall(canvas, x, y, size)
+      ByteYArt.draw_wall(canvas, x, y, size)
     else
-      checker = (((pos % ByteYGame::COLS) + (pos / ByteYGame::COLS)) & 1) == 0
-      canvas.fill(x, y, size, size, checker ? FLOOR_A : FLOOR_B)
-      draw_pickup(canvas, cell, x, y, size) if cell >= ByteYGame::CRUMB
+      ByteYArt.draw_floor(canvas, x, y, size, pos)
+      ByteYArt.draw_pickup(canvas, cell, x, y, size, @draw_phase, pos) if cell >= ByteYGame::CRUMB
     end
     draw_creatures(canvas, pos, x, y, size)
-    draw_mouse(canvas, x, y, size) if pos == @game.mouse
-  end
-
-  def draw_wall(canvas, x, y, size)
-    if size < 8
-      canvas.fill(x, y, size, size, WALL_A)
-      return
-    end
-    radius = [size / 5, 2].max
-    canvas.fill(x, y, size, size, FLOOR_B)
-    canvas.rrect(x + 1, y + 1, size - 2, size - 2, radius, WALL_A)
-    canvas.fill(x + 3, y + 2, size - 6, 1, WALL_B)
-  end
-
-  def draw_pickup(canvas, cell, x, y, size)
-    cx = x + (size / 2)
-    cy = y + (size / 2)
-    case cell
-    when ByteYGame::CRUMB
-      canvas.circle(cx, cy, [size / 8, 1].max, CRUMB_COLOR)
-    when ByteYGame::CHEESE
-      draw_cheese(canvas, cx, cy, size)
-    when ByteYGame::SHIELD
-      draw_powerup(canvas, cx, cy, x, y, size, SHIELD_COLOR, 'S')
-    when ByteYGame::SPEED
-      draw_powerup(canvas, cx, cy, x, y, size, SPEED_COLOR, 'V')
-    when ByteYGame::BOOTS
-      draw_powerup(canvas, cx, cy, x, y, size, BOOTS_COLOR, 'J')
-    end
-  end
-
-  def draw_cheese(canvas, cx, cy, size)
-    if size >= 12
-      r = size / 4
-      canvas.tri(cx - r, cy + (r / 2), cx + r, cy + (r / 2), cx, cy - r, CHEESE_COLOR)
-      canvas.fill(cx - 1, cy, 3, 2, FLOOR_B)
-    else
-      canvas.fill(cx - 1, cy - 1, [size / 4, 2].max, [size / 4, 2].max, CHEESE_COLOR)
-    end
-  end
-
-  def draw_powerup(canvas, cx, cy, x, y, size, color, glyph)
-    radius = [size / 4, 1].max
-    canvas.circle(cx, cy, radius, color)
-    font = cell_font(size)
-    canvas.text_center(x, y, size, size, glyph, EYE_COLOR, font) if font && size >= 14
+    ByteYArt.draw_mouse(canvas, x, y, size, @game.mouse_dir, landing_phase(@draw_now) == 1) if pos == @game.mouse
+    draw_effects(canvas, pos, x, y, size)
   end
 
   def draw_creatures(canvas, pos, x, y, size)
     index = 0
     while index < @game.creature_count
       creature = @game.creature_at(index)
-      draw_creature(canvas, creature, x, y, size) if creature.pos == pos
+      if creature.pos == pos
+        scared = creature.kind == ByteYGame::CAT && creature.scared > 0
+        if !creature.alive || creature.respawn > 0
+          ByteYBeasts.draw_ghost(canvas, creature.kind, scared, x, y, size)
+        else
+          ByteYBeasts.draw_creature(canvas, creature.kind, x, y, size, creature.dir, scared,
+                                    @game.friendly?(creature))
+        end
+      end
       index += 1
     end
   end
 
-  def draw_creature(canvas, creature, x, y, size)
-    cx = x + (size / 2)
-    cy = y + (size / 2)
-    color = CREATURE_COLORS[creature.kind]
-    color = SCARED_CAT_COLOR if creature.kind == ByteYGame::CAT && creature.scared > 0
-    radius = [size / 3, 1].max
-    if !creature.alive || creature.respawn > 0
-      draw_ghost(canvas, cx, cy, radius, color)
-      return
-    end
-    canvas.circle(cx, cy, radius, color)
-    font = cell_font(size)
-    glyph = CREATURE_GLYPHS[creature.kind]
-    canvas.text_center(x, y, size, size, glyph, EYE_COLOR, font) if font && creature.kind != ByteYGame::CAT
-    draw_cat_face(canvas, cx, cy, size) if creature.kind == ByteYGame::CAT && size >= 12
-    draw_friend_ring(canvas, x, y, size) if @game.friendly?(creature) && size >= 10
-  end
-
-  def draw_ghost(canvas, cx, cy, radius, color)
-    canvas.circle(cx, cy, radius, 0x55303040)
-    canvas.circle(cx, cy, [radius / 2, 1].max, color)
-  end
-
-  def draw_cat_face(canvas, cx, cy, size)
-    eye = [size / 14, 1].max
-    canvas.fill(cx - (size / 6), cy - (size / 10), eye, eye, EYE_COLOR)
-    canvas.fill(cx + (size / 6) - eye, cy - (size / 10), eye, eye, EYE_COLOR)
-  end
-
-  def draw_friend_ring(canvas, x, y, size)
-    radius = [size / 4, 2].max
-    canvas.rrect_line(x + 1, y + 1, size - 2, size - 2, radius, FRIEND_COLOR)
-  end
-
-  def draw_mouse(canvas, x, y, size)
-    cx = x + (size / 2)
-    cy = y + (size / 2)
-    if size >= 12
-      ear = [size / 7, 2].max
-      canvas.circle(cx - (size / 5), cy - (size / 5), ear, MOUSE_EAR)
-      canvas.circle(cx + (size / 5), cy - (size / 5), ear, MOUSE_EAR)
-      canvas.circle(cx, cy, [size / 4, 2].max, MOUSE_COLOR)
-      eye = [size / 14, 1].max
-      canvas.fill(cx - (size / 7), cy - eye, eye, eye, EYE_COLOR)
-      canvas.fill(cx + (size / 7) - eye, cy - eye, eye, eye, EYE_COLOR)
-    else
-      canvas.circle(cx, cy, [size / 3, 1].max, MOUSE_COLOR)
-    end
-  end
-
-  def cell_font(size)
-    return Gfx::TITLE if size >= 28
-    return Gfx::BOLD if size >= 18
-    return Gfx::SMALL if size >= 12
-
-    nil
+  def draw_effects(canvas, pos, x, y, size)
+    ByteYArt.draw_flash(canvas, x, y, size, @fx_color, flash_phase(@draw_now)) if pos == @fx_pos
+    ByteYArt.draw_landing(canvas, x, y, size, landing_phase(@draw_now)) if pos == @land_pos
   end
 end
