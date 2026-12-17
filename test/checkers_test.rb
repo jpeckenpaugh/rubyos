@@ -41,6 +41,15 @@ module Gfx
   HUGE = 5
 
   def self.mix(from, _to, _amount) = from
+  def self.alpha(color, alpha) = (color & 0xFFFFFF) | ((alpha & 0xFF) << 24)
+end
+
+module Port
+  def self.ticks = @ticks || 0
+
+  def self.ticks=(value)
+    @ticks = value
+  end
 end
 
 module UI
@@ -138,10 +147,12 @@ module CheckersTestHelpers
 
   def setup
     RubyOS.sched = nil
+    Port.ticks = 0
   end
 
   def teardown
     RubyOS.sched = nil
+    Port.ticks = 0
   end
 
   def empty_board
@@ -760,6 +771,150 @@ class CheckersTest < Minitest::Test
     reopened = make_app
     assert_equal 0, reopened.game.move_count
     assert_equal S::PLAYER_RED, reopened.game.turn
+  end
+end
+
+class CheckersVisualTest < Minitest::Test
+  include CheckersTestHelpers
+
+  # ---- visual animation helper and cancellation ----
+
+  def test_animation_helper_samples_each_hop_and_captures
+    path = [22, 13, 6]
+    captures = CheckersAnimation.captures_for(path)
+    assert_equal [17, 9], captures
+    assert_equal(-1, CheckersAnimation.captured_between(20, 16))
+
+    anim = CheckersAnimation.new(path, captures, S::RED_MAN, 100, 16)
+    assert_equal 2, anim.hops
+    assert_equal 32, anim.total_ticks
+    assert_equal 6, anim.destination
+    refute anim.done?(131)
+    assert anim.done?(132)
+
+    assert_equal 0, anim.hop_at(100)
+    assert_equal 0, anim.hop_at(115)
+    assert_equal 1, anim.hop_at(116)
+    assert_equal 1, anim.hop_at(200)
+    assert_equal 22, anim.from_at(100)
+    assert_equal 13, anim.to_at(100)
+    assert_equal 17, anim.captured_at(100)
+    assert_equal 13, anim.from_at(120)
+    assert_equal 6, anim.to_at(120)
+    assert_equal 9, anim.captured_at(120)
+    assert_in_delta 0.5, anim.progress_at(108), 0.001
+    assert_in_delta 0.5, anim.progress_at(124), 0.001
+    assert_in_delta 1.0, anim.progress_at(200), 0.001
+  end
+
+  def test_app_animation_tick_completion_and_cancellation
+    app = make_app
+    app.choose_mode(Checkers::MODE_TWO_PLAYERS)
+    play_human(app, 20, 16)
+    anim = app.instance_variable_get(:@anim)
+    refute_nil anim
+    assert_equal 16, anim.destination
+    assert_equal 20, app.instance_variable_get(:@anim_from)
+    assert_equal 16, app.instance_variable_get(:@anim_to)
+
+    canvas = CheckersRecordingCanvas.new
+    app.draw(canvas)
+    assert_operator canvas.calls, :>, 0
+    assert_equal 1, app.game.move_count # logic already applied before the tween ends
+
+    Port.ticks = 8
+    app.tick
+    refute_nil app.instance_variable_get(:@anim)
+    assert_in_delta 0.5, app.instance_variable_get(:@anim_progress), 0.001
+    Port.ticks = 16
+    app.tick
+    assert_nil app.instance_variable_get(:@anim)
+    assert_equal(-1, app.instance_variable_get(:@anim_from))
+    assert_equal 1, app.game.move_count
+
+    # New Game, mode changes and closing cancel a pending tween.
+    play_human(app, 8, 12)
+    refute_nil app.instance_variable_get(:@anim)
+    app.new_game
+    assert_nil app.instance_variable_get(:@anim)
+    play_human(app, 20, 16)
+    refute_nil app.instance_variable_get(:@anim)
+    app.choose_mode(Checkers::MODE_COMPUTER)
+    assert_nil app.instance_variable_get(:@anim)
+    app.choose_mode(Checkers::MODE_TWO_PLAYERS)
+    play_human(app, 20, 16)
+    refute_nil app.instance_variable_get(:@anim)
+    app.closed
+    assert_nil app.instance_variable_get(:@anim)
+  end
+
+  def test_app_multi_jump_animation_replaces_with_next_hop
+    app = make_app
+    app.choose_mode(Checkers::MODE_TWO_PLAYERS)
+    board = empty_board
+    board[22] = S::RED_MAN
+    board[27] = S::RED_MAN
+    board[17] = S::BLACK_MAN
+    board[9] = S::BLACK_MAN
+    app.instance_variable_set(:@game, state_with(board, S::PLAYER_RED))
+
+    app.handle_cell(22)
+    app.handle_cell(13)
+    first = app.instance_variable_get(:@anim)
+    refute_nil first
+    assert_equal [22, 13], first.path
+    assert_equal [17], first.captures
+    app.handle_cell(6)
+    second = app.instance_variable_get(:@anim)
+    refute_nil second
+    assert_equal [13, 6], second.path
+    assert_equal [9], second.captures
+    assert_equal 9, app.instance_variable_get(:@anim_captured)
+  end
+
+  def test_app_animation_walks_a_multi_hop_path
+    app = make_app
+    app.choose_mode(Checkers::MODE_TWO_PLAYERS)
+    app.start_animation([22, 13, 6], S::RED_MAN)
+    assert_equal 13, app.instance_variable_get(:@anim_to)
+    assert_equal 17, app.instance_variable_get(:@anim_captured)
+
+    Port.ticks = 12
+    app.tick
+    assert_equal 13, app.instance_variable_get(:@anim_to)
+    assert_in_delta 0.75, app.instance_variable_get(:@anim_progress), 0.001
+    canvas = CheckersRecordingCanvas.new
+    app.draw(canvas)
+    assert_in_delta 0.75, app.instance_variable_get(:@anim_progress), 0.001
+
+    Port.ticks = 20
+    app.tick
+    assert_equal 6, app.instance_variable_get(:@anim_to)
+    assert_equal 9, app.instance_variable_get(:@anim_captured)
+    assert_in_delta 0.25, app.instance_variable_get(:@anim_progress), 0.001
+
+    Port.ticks = 32
+    app.tick
+    assert_nil app.instance_variable_get(:@anim)
+  end
+
+  def test_compact_and_capture_notice_draw_paths
+    app = make_app
+    app.choose_mode(Checkers::MODE_TWO_PLAYERS)
+    app.window = WindowStub.new(200, 120)
+    board = empty_board
+    board[22] = S::RED_MAN
+    board[17] = S::BLACK_MAN
+    board[31] = S::BLACK_KING
+    app.instance_variable_set(:@game, state_with(board, S::PLAYER_RED))
+    app.handle_cell(22)
+    assert app.capture_notice?
+    canvas = CheckersRecordingCanvas.new
+    app.draw(canvas)
+    assert_operator canvas.calls, :>, 10
+    Port.ticks = 20
+    app.tick
+    assert_operator app.instance_variable_get(:@pulse), :>, 0
   end
 end
 
