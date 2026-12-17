@@ -299,7 +299,7 @@ class LodoliteGames < App
     color = card_color(index)
     canvas.rrect(x, top, w, h, 10, color)
     canvas.rrect_line(x, top, w, h, 10, card_border(index, lit))
-    draw_edge(canvas, x + 1, top + 10, 3, h - 20, 1, index == @hover ? Theme.accent2 : Theme.accent) if lit
+    draw_edge(canvas, x + 1, top + 10, 3, h - 20, 1, index == @hover ? Theme::ACCENT2 : Theme.accent) if lit
     draw_game_icon(canvas, index, x + 12, top + ((h - 42) / 2), 42)
     draw_badge(canvas, index, x + w - 16, top + 16, 9, lit)
     text_x = x + 66
@@ -364,7 +364,7 @@ class LodoliteGames < App
     color = Gfx.mix(color, Theme.accent, 0.08) if index == @focus && index != @hover
     canvas.rrect(x, y, w, h, 7, color)
     canvas.rrect_line(x, y, w, h, 7, card_border(index, lit))
-    draw_edge(canvas, x + 1, y + 4, 2, h - 8, 1, index == @hover ? Theme.accent2 : Theme.accent) if lit
+    draw_edge(canvas, x + 1, y + 4, 2, h - 8, 1, index == @hover ? Theme::ACCENT2 : Theme.accent) if lit
     draw_game_icon(canvas, index, x + 6, y + 3, 20)
     draw_badge(canvas, index, x + w - 16, y + (h / 2), 8, lit)
     UI.text_fit(canvas, x + 32, y + 5, GAME_NAMES[index], w - 58, Theme::TEXT, Gfx::SMALL)
