@@ -34,6 +34,7 @@ mouse pointer. Double-click an icon or use the start menu.
 | Checkers | A game: English Draughts against the computer or a friend, with mandatory captures, multi-jump chains and keyboard play |
 | Color Cube | A game: a 3×3×3 colour cube shown as an unfolded net; all 18 face turns, keyboard and mouse controls, deterministic seeded scrambles and move history |
 | Theseus | Claude Shannon's maze-solving mouse: edit the 5×5 maze, step or run the relay-memory explorer, and trace the learned route |
+| Rock Paper Scissors | A game: a deterministic five-round match against a seeded opponent ported from ldlt-umpire: click or press `R`, `P`, `S`, or `N` for a new match |
 | Ruby Run | A game: a string of rubies that grows with every gem it picks up and must not run into itself or the wall |
 | Tic-Tac-Toe | A local two-player, best-of-three match ported from ldlt-ttt: click or use arrow keys and Enter; `N` starts the next round, `R` a new match |
 | Weather | The weather of a place, fetched from wttr.in over RubyOS's own network card driver and TCP/IP stack, with pictures drawn in Ruby ([docs/NETWORK.md](docs/NETWORK.md)) |
