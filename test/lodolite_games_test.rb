@@ -23,6 +23,22 @@ module UI
     canvas.text(x, y, text, color, font)
   end
 
+  def self.wrap_to(canvas, text, room, font = Gfx::UI)
+    lines = []
+    line = +''
+    text.split.each do |word|
+      longer = line.empty? ? word : "#{line} #{word}"
+      if canvas.text_w(longer, font) > room && !line.empty?
+        lines << line
+        line = word
+      else
+        line = longer
+      end
+    end
+    lines << line unless line.empty?
+    lines
+  end
+
   def self.focus_ring(canvas, x, y, w, h, radius)
     canvas.rrect_line(x - 2, y - 2, w + 4, h + 4, radius + 2, Theme::BLUE)
   end
@@ -83,6 +99,7 @@ class FakeCanvas
   def tri(x0, y0, x1, y1, x2, y2, color) = record(:tri, x0, y0, x1, y1, x2, y2, color)
   def line(x0, y0, x1, y1, color) = record(:line, x0, y0, x1, y1, color)
   def fill(x, y, w, h, color) = record(:fill, x, y, w, h, color)
+  def shadow(x, y, w, h, radius, size, alpha) = record(:shadow, x, y, w, h, radius, size, alpha)
   def clip(x, y, w, h) = record(:clip, x, y, w, h)
   def noclip = record(:noclip)
 
@@ -174,11 +191,14 @@ class LodoliteGamesTest < Minitest::Test
     assert_equal %w[1 2 3 4 5 6 7], labels
   end
 
-  def test_attribution_text_names_upstream_and_all_crates
+  def test_attribution_text_names_upstream_all_crates_and_licenses
     text = @games.attribution_text
-    assert_includes text, 'github.com/jpeckenpaugh/ldlt-games'
+    assert_includes text, 'https://github.com/jpeckenpaugh/ldlt-games'
     LodoliteGames::PACKAGE_NAMES.each { |name| assert_includes text, name }
     assert_equal 7, LodoliteGames::PACKAGE_NAMES.size
+    assert_includes text, 'MIT'
+    assert_includes text, 'Apache-2.0'
+    assert_includes text, 'ldlt-games'
   end
 
   def test_c_shortcut_copies_attribution_links_and_confirms
@@ -188,12 +208,135 @@ class LodoliteGamesTest < Minitest::Test
     assert_equal 'Copied links', @games.footer_text
   end
 
-  def test_copy_links_footer_button_click
-    bx, by, bw, bh = @games.copy_button_rect
-    @games.mouse(Event.new('down', '', 'down', bx + (bw / 2), by + (bh / 2), nil))
-    assert_equal @games.attribution_text, Clipboard.text
-    assert_equal 'Copied links', @games.footer_text
+  def test_main_view_hides_attribution_and_offers_info_instead_of_copy_links
+    canvas = FakeCanvas.new
+    @games.draw(canvas)
+    joined = canvas.strings.join("\n")
+    refute_includes joined, 'github.com/jpeckenpaugh/ldlt-games'
+    refute_includes joined, 'ldlt-games'
+    LodoliteGames::PACKAGE_NAMES.each { |name| refute_includes joined, name }
+    refute_includes joined, 'Crates'
+    refute_includes joined, 'C copies links'
+    refute_includes joined, 'Copy links'
+    assert_includes joined, 'I info'
+    assert(texts(canvas).include?('Info'))
+    assert(canvas.calls.any? { |name, args| name == :text_center && args[4].to_s.match?(/[1-7]/) })
+  end
+
+  def test_info_button_click_opens_panel_without_launching_a_game
+    click_center(@games.info_button_rect)
+    assert @games.info_open?
     assert_empty RubyOS.launched
+    canvas = FakeCanvas.new
+    @games.draw(canvas)
+    joined = texts(canvas).join("\n")
+    assert_includes joined, 'About Lodolite Games'
+    assert_includes joined, 'https://github.com/jpeckenpaugh/ldlt-games'
+    assert_includes joined, 'Crates.io packages:'
+    LodoliteGames::PACKAGE_NAMES.each { |name| assert_includes joined, name }
+    assert_includes joined, 'MIT'
+    assert_includes joined, 'Apache-2.0'
+    assert_includes joined, 'Copy links'
+  end
+
+  def test_i_shortcut_toggles_info_and_escape_closes_it
+    key('i')
+    assert @games.info_open?
+    assert_empty RubyOS.launched
+    key('i')
+    refute @games.info_open?
+    key('i')
+    assert @games.info_open?
+    key('escape')
+    refute @games.info_open?
+    assert_empty RubyOS.launched
+  end
+
+  def test_clicking_info_button_again_closes_panel
+    click_center(@games.info_button_rect)
+    assert @games.info_open?
+    click_center(@games.info_button_rect)
+    refute @games.info_open?
+    assert_empty RubyOS.launched
+  end
+
+  def test_clicking_inside_panel_keeps_it_open_and_outside_closes_without_launch
+    key('i')
+    px, py, = @games.panel_rect
+    @games.mouse(Event.new('down', '', 'down', px + 4, py + 4, nil))
+    assert @games.info_open?
+    @games.mouse(Event.new('down', '', 'down', 20, 90, nil))
+    refute @games.info_open?
+    assert_empty RubyOS.launched
+  end
+
+  def test_overlay_blocks_game_keys_and_clicks_while_info_is_open
+    key('i')
+    key('1', '1')
+    key('enter')
+    key('down')
+    @games.mouse(Event.new('down', '', 'down', 20, 90, nil))
+    assert_empty RubyOS.launched
+    refute @games.info_open?
+  end
+
+  def test_copy_links_button_and_c_inside_panel_confirm_copied_links
+    key('i')
+    click_center(@games.copy_button_rect)
+    assert_equal @games.attribution_text, Clipboard.text
+    assert @games.copied?
+    assert_empty RubyOS.launched
+    canvas = FakeCanvas.new
+    @games.draw(canvas)
+    assert_includes texts(canvas), 'Copied links'
+
+    Clipboard.text = +''
+    key('c')
+    assert_equal @games.attribution_text, Clipboard.text
+    assert @games.copied?
+  end
+
+  def test_info_and_copy_buttons_have_hover_pressed_and_keyboard_focus_states
+    key('tab')
+    assert @games.info_focused?
+    canvas = FakeCanvas.new
+    @games.draw(canvas)
+    assert_focus_ring_at(canvas, @games.info_button_rect)
+
+    ix, iy, iw, ih = @games.info_button_rect
+    @games.mouse(Event.new('move', '', 'move', ix + (iw / 2), iy + (ih / 2), nil))
+    assert @games.info_hot?
+    @games.mouse(Event.new('down', '', 'down', ix + (iw / 2), iy + (ih / 2), nil))
+    assert @games.info_open?
+    assert @games.info_pressed?
+    @games.mouse(Event.new('move', '', 'leave', 0, 0, nil))
+    refute @games.info_hot?
+    refute @games.info_pressed?
+
+    canvas = FakeCanvas.new
+    @games.draw(canvas)
+    assert_focus_ring_at(canvas, @games.copy_button_rect)
+
+    cx, cy, cw, ch = @games.copy_button_rect
+    @games.mouse(Event.new('move', '', 'move', cx + (cw / 2), cy + (ch / 2), nil))
+    assert @games.copy_hot?
+    @games.mouse(Event.new('down', '', 'down', cx + (cw / 2), cy + (ch / 2), nil))
+    assert @games.copy_pressed?
+    assert @games.copied?
+    @games.mouse(Event.new('up', '', 'up', cx + (cw / 2), cy + (ch / 2), nil))
+    refute @games.copy_pressed?
+  end
+
+  def test_tab_and_enter_activate_info_and_escape_returns_to_games
+    key('tab')
+    assert @games.info_focused?
+    key('enter')
+    assert @games.info_open?
+    key('escape')
+    refute @games.info_focused?
+    key('right')
+    key('enter')
+    assert_equal ['Checkers'], RubyOS.launched
   end
 
   def test_icons_draw_all_games_within_their_tile_and_ignore_bad_indexes
@@ -213,32 +356,82 @@ class LodoliteGamesTest < Minitest::Test
     assert_empty canvas.calls
   end
 
-  def test_full_draw_shows_upstream_and_all_crates
-    canvas = FakeCanvas.new
-    @games.draw(canvas)
-    joined = canvas.strings.join("\n")
-    assert_includes joined, 'github.com/jpeckenpaugh/ldlt-games'
-    LodoliteGames::PACKAGE_NAMES.each { |name| assert_includes joined, name }
-    assert(canvas.calls.any? { |name, args| name == :button && args[4] == 'Copy links' })
-    assert(canvas.calls.any? { |name, args| name == :text_center && args[4].to_s.match?(/[1-7]/) })
-  end
-
-  def test_compact_layout_fits_200_by_120_and_hides_attribution_detail
+  def test_compact_layout_fits_200_by_120_and_shows_info_button
     @games.width = 200
     @games.height = 120
     assert @games.compact?
     assert_equal 1, @games.columns
     canvas = FakeCanvas.new
     @games.draw(canvas)
-    joined = canvas.strings.join("\n")
+    joined = texts(canvas).join("\n")
     refute_includes joined, 'github.com/jpeckenpaugh/ldlt-games'
-    refute(canvas.calls.any? { |name, _args| name == :button })
+    LodoliteGames::PACKAGE_NAMES.each { |name| refute_includes joined, name }
+    assert_includes texts(canvas), 'Info'
     assert(canvas.calls.any? { |name, _args| name == :text_center })
+
+    click_center(@games.info_button_rect)
+    assert @games.info_open?
+    assert_empty RubyOS.launched
+    px, py, pw, ph = @games.panel_rect
+    assert_operator px, :>=, 0
+    assert_operator py, :>=, 0
+    assert_operator px + pw, :<=, 200
+    assert_operator py + ph, :<=, 120
+    panel_canvas = FakeCanvas.new
+    @games.draw(panel_canvas)
+    assert_includes texts(panel_canvas).join("\n"), 'About Lodolite Games'
+  end
+
+  def test_compact_info_panel_scrolls_and_copies_links
+    @games.width = 200
+    @games.height = 120
+    key('i')
+    @games.draw(FakeCanvas.new)
+    assert_equal 0, @games.panel_scroll
+
+    4.times { key('down') }
+    assert_operator @games.panel_scroll, :>, 0
+    scrolled = FakeCanvas.new
+    @games.draw(scrolled)
+    assert_includes texts(scrolled).join("\n"), 'Upstream project:'
+    key('home')
+    assert_equal 0, @games.panel_scroll
+    key('end')
+    assert_operator @games.panel_scroll, :>, 0
+
+    click_center(@games.copy_button_rect)
+    assert_equal @games.attribution_text, Clipboard.text
+    assert @games.copied?
+    assert_empty RubyOS.launched
+    key('escape')
+    refute @games.info_open?
     key('c')
     assert_equal @games.attribution_text, Clipboard.text
   end
 
   private
+
+  def click_center(rect)
+    x, y, w, h = rect
+    @games.mouse(Event.new('down', '', 'down', x + (w / 2), y + (h / 2), nil))
+  end
+
+  def texts(canvas)
+    canvas.calls.filter_map do |name, args|
+      case name
+      when :text then args[2]
+      when :text_center then args[4]
+      end
+    end
+  end
+
+  def assert_focus_ring_at(canvas, rect)
+    x, y, w, h = rect
+    assert(canvas.calls.any? do |name, args|
+      name == :rrect_line && args[0] == x - 2 && args[1] == y - 2 &&
+        args[2] == w + 4 && args[3] == h + 4 && args[5] == Theme::BLUE
+    end, "expected a focus ring around #{rect.inspect}")
+  end
 
   def assert_icon_within(canvas, x, y, size)
     canvas.calls.drop(1).each do |name, args|
