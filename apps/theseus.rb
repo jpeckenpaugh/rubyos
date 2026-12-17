@@ -23,6 +23,9 @@
 # The rules own the maze, relay memory, position, heading, mode, counters and
 # status, and do not know about drawing, input or the OS clock.
 
+require_relative '../lib/clipboard'
+require_relative 'theseus_about_images'
+
 # Constants and small direction helpers shared by the rule classes.
 module TheseusRules
   GRID = 5
@@ -580,6 +583,15 @@ module TheseusGeometry
     -1
   end
 
+  def about_button_w = compact? ? 42 : 54
+  def about_button_h = compact? ? 18 : 22
+
+  def about_button_rect
+    [width - margin - about_button_w, compact? ? 2 : 10, about_button_w, about_button_h]
+  end
+
+  def about_button_at?(x, y) = UI.inside?(about_button_rect, x, y)
+
   def board_top = compact? ? mode_y + mode_button_h + 3 : mode_y + mode_button_h + 8
   def board_bottom = compact? ? action_y - 3 : action_y - 8
 
@@ -969,13 +981,18 @@ module TheseusPainting
     draw_header(canvas)
     draw_board(canvas)
     draw_footer(canvas)
+    return unless about_open?
+
+    @about.draw(canvas)
+    draw_about_button(canvas)
   end
 
   def draw_header(canvas)
+    room = [width - (2 * margin) - about_button_w - 6, 10].max
     if compact?
-      UI.text_fit(canvas, margin, 4, status_text, width - (2 * margin), status_color, Gfx::SMALL)
+      UI.text_fit(canvas, margin, 4, status_text, room, status_color, Gfx::SMALL)
     else
-      UI.text_fit(canvas, margin, 12, status_text, width - (2 * margin), status_color, Gfx::BOLD)
+      UI.text_fit(canvas, margin, 12, status_text, room, status_color, Gfx::BOLD)
       draw_stats(canvas)
     end
     EDIT_LABELS.each_with_index do |label, index|
@@ -983,6 +1000,12 @@ module TheseusPainting
       canvas.button(x, y, w, h, label, hot: @hot_mode == index, primary: @edit_mode == index)
       UI.focus_ring(canvas, x, y, w, h, 7) if @edit_mode == index
     end
+    draw_about_button(canvas)
+  end
+
+  def draw_about_button(canvas)
+    x, y, w, h = about_button_rect
+    canvas.button(x, y, w, h, 'About', hot: @hot_about, primary: about_open?)
   end
 
   def draw_stats(canvas)
@@ -1150,7 +1173,7 @@ module TheseusPainting
     return if compact?
 
     hint1 = mode_hint
-    hint2 = 'S step • P run • T trace • R reset • 1-3 edit • Shift+arrows wall'
+    hint2 = 'S step • P run • T trace • R reset • A about • 1-3 edit • Shift+arrows wall'
     UI.text_fit(canvas, margin, action_y + action_button_h + 5, hint1, width - (2 * margin),
                 Theme::DIM, Gfx::SMALL)
     UI.text_fit(canvas, margin, action_y + action_button_h + 19, hint2, width - (2 * margin),
@@ -1166,6 +1189,372 @@ module TheseusPainting
   end
 end
 
+# The About overlay of Theseus: historical notes, two embedded source
+# photographs with credits, two external link rows and scrolling. Theseus
+# routes all input here while it is open, and pauses its own autopilot.
+class TheseusAboutPanel
+  TITLE = 'About Theseus'.freeze
+  LINK_LABELS = ['Explore more…', 'Source on GitHub'].freeze
+  LINK_URLS = ['https://theseus.livive.net/',
+               'https://github.com/jpeckenpaugh/theseus-livive-net'].freeze
+  SHANNON_CAPTION = 'Claude Shannon with the open case of Theseus, 1952 — via theseus.livive.net'.freeze
+  MOUSE_CAPTION = 'The wheeled magnetic mouse with copper whiskers — via theseus.livive.net'.freeze
+  CREDIT_NOTE = 'Photographs via theseus.livive.net; archival sources and credits are listed there.'.freeze
+  LINK_INTRO = 'Read more about the history and the project behind it:'.freeze
+  LINK_NOTE = 'In the browser, links open in a new tab; elsewhere the link is copied to the clipboard.'.freeze
+  KEY_NOTE = 'Tab or ← → choose a link • Enter/Space opens • ↑↓ PgUp PgDn scroll • A/Esc closes'.freeze
+  SECTIONS = [
+    ['Bell Labs · 1950',
+     'Claude Shannon built Theseus at Bell Labs in 1950: a relay-memory maze-solving mouse, ' \
+     'later nicknamed “Mighty Mouse”. It learned a reconfigurable 5×5 aluminum maze with about ' \
+     '40 wall slots.'],
+    ['How it worked',
+     'The mouse was a passive wooden body carrying a bar magnet, rolling on three brass wheels ' \
+     'with copper-whisker feelers. An underfloor carriage steered it with an electromagnet; reed ' \
+     'switches beneath each square told it where it was.'],
+    ['Relay memory and strategy',
+     'About 75 telephone relays and a stepping switch stored the route: two relays per square ' \
+     'held the direction of the last exit, a 2-bit memory. Explore mode tries turning from memory ' \
+     'without immediate backtracking; Goal mode follows memory and falls back to exploring after ' \
+     '24 moves without reaching the goal. A first solve took minutes; a learned run took seconds.'],
+    ['Reconstruction',
+     'Shannon presented the mouse at the 1951 Macy Conference; it appeared in the 1952 Bell Labs ' \
+     'film and Popular Science. This app is a modern reconstruction from ldlt-theseus rules, not ' \
+     'the physical 1950 apparatus.']
+  ].freeze
+
+  attr_reader :scroll, :max_scroll, :focus, :hot, :status, :link_rects, :body_h
+
+  def initialize(app)
+    @app = app
+    @open = false
+    @scroll = 0
+    @max_scroll = 0
+    @focus = 0
+    @hot = -1
+    @status = ''
+    @body_h = 40
+    @link_rects = [[0, 0, 0, 0], [0, 0, 0, 0]]
+  end
+
+  def open? = @open
+
+  def open
+    @open = true
+    @scroll = 0
+    @focus = 0
+    @hot = -1
+    @status = ''
+    @link_rects = [[0, 0, 0, 0], [0, 0, 0, 0]]
+    @app.invalidate
+  end
+
+  def close
+    @open = false
+    @scroll = 0
+    @hot = -1
+    @status = ''
+    @link_rects = [[0, 0, 0, 0], [0, 0, 0, 0]]
+    @app.invalidate
+  end
+
+  def status=(text)
+    @status = text.to_s
+    @app.invalidate
+  end
+
+  def compact? = @app.compact?
+  def panel_pad = compact? ? 6 : 14
+  def title_h = compact? ? 16 : 28
+  def line_h = compact? ? 13 : 15
+  def heading_h = compact? ? 13 : 18
+  def gap = compact? ? 5 : 9
+  def scrollbar_w = compact? ? 6 : 8
+  def scroll_unit = compact? ? 18 : 28
+  def wheel_step = compact? ? 24 : 44
+
+  def panel_rect
+    pad = compact? ? 6 : 16
+    w = [@app.width - (2 * pad), 500].min.clamp(1, @app.width)
+    h = [@app.height - (2 * pad), 520].min.clamp(1, @app.height)
+    [(@app.width - w) / 2, (@app.height - h) / 2, w, h]
+  end
+
+  def body_w
+    room = panel_rect[2] - (2 * panel_pad) - scrollbar_w
+    room < 20 ? 20 : room
+  end
+
+  # ---- input ----
+
+  def link_at(x, y)
+    index = 0
+    while index < @link_rects.size
+      return index if UI.inside?(@link_rects[index], x, y)
+
+      index += 1
+    end
+    -1
+  end
+
+  def hover(x, y, over_button)
+    hot = over_button ? -1 : link_at(x, y)
+    return if hot == @hot
+
+    @hot = hot
+    @app.invalidate
+  end
+
+  def clear_hover
+    return if @hot < 0
+
+    @hot = -1
+    @app.invalidate
+  end
+
+  def focus_link(index)
+    return if index == @focus
+
+    @focus = index
+    @app.invalidate
+  end
+
+  def move_focus(step)
+    focus_link((@focus + step) % LINK_LABELS.size)
+  end
+
+  def scroll_by(delta)
+    target = (@scroll + delta).clamp(0, @max_scroll)
+    return if target == @scroll
+
+    @scroll = target
+    @app.invalidate
+  end
+
+  def key(event)
+    case event.name
+    when 'tab' then move_focus(event.shift ? -1 : 1)
+    when 'right' then move_focus(1)
+    when 'left' then move_focus(-1)
+    when 'down' then scroll_by(scroll_unit)
+    when 'up' then scroll_by(-scroll_unit)
+    when 'pgdn', 'pagedown' then scroll_by([@body_h, scroll_unit].max)
+    when 'pgup', 'pageup' then scroll_by(-[@body_h, scroll_unit].max)
+    when 'home' then scroll_by(-@scroll)
+    when 'end' then scroll_by(@max_scroll)
+    when 'enter', 'space' then @app.activate_about_link(@focus)
+    when '1' then @app.activate_about_link(0)
+    when '2' then @app.activate_about_link(1)
+    end
+  end
+
+  # ---- drawing ----
+
+  def draw(canvas)
+    canvas.fill(0, 0, @app.width, @app.height, 0x99000000)
+    x, y, w, h = panel_rect
+    canvas.shadow(x, y, w, h, 12, 18, 140)
+    canvas.rrect(x, y, w, h, 12, Theme::PANEL)
+    canvas.rrect_line(x, y, w, h, 12, 0x30FFFFFF)
+    draw_title(canvas, x, y, w)
+    draw_body(canvas, x, y, w, h)
+  end
+
+  def draw_title(canvas, x, y, w)
+    tx = x + panel_pad
+    ty = y + panel_pad
+    font = compact? ? Gfx::SMALL : Gfx::BOLD
+    hint = compact? ? '' : 'A / Esc to close'
+    hint_w = hint.empty? ? 0 : canvas.text_w(hint, Gfx::SMALL) + 8
+    UI.text_fit(canvas, tx, ty, TITLE, [w - (2 * panel_pad) - hint_w, 10].max, Theme::TEXT, font)
+    return if hint.empty?
+
+    canvas.text(x + w - panel_pad - canvas.text_w(hint, Gfx::SMALL), ty + 1, hint, Theme::DIM, Gfx::SMALL)
+  end
+
+  def draw_body(canvas, x, y, w, h)
+    inner_x = x + panel_pad
+    inner_w = w - (2 * panel_pad)
+    top = y + panel_pad + title_h
+    bottom = y + h - panel_pad
+    status_lines = @status.empty? ? [] : wrap_lines(canvas, @status, body_w, Gfx::SMALL)
+    footer = status_lines.empty? ? 0 : (status_lines.size * line_h) + 5
+    room_h = bottom - footer - top
+    @body_h = room_h < 20 ? 20 : room_h
+    content_h = flow_content(canvas, inner_x, top, body_w, false)
+    @max_scroll = [content_h - @body_h, 0].max
+    @scroll = @scroll.clamp(0, @max_scroll)
+    @link_rects = [[0, 0, 0, 0], [0, 0, 0, 0]]
+    canvas.clip(inner_x, top, inner_w, @body_h)
+    flow_content(canvas, inner_x, top - @scroll, body_w, true)
+    canvas.noclip
+    UI.scrollbar(canvas, inner_x, top, inner_w, @body_h, @scroll, @body_h, [content_h, 1].max)
+    draw_status(canvas, inner_x, bottom - footer, status_lines)
+  end
+
+  def draw_status(canvas, left, top, lines)
+    return if lines.empty?
+
+    lines.each_with_index do |line, index|
+      UI.text_fit(canvas, left, top + (index * line_h), line, body_w, Theme::GREEN, Gfx::SMALL)
+    end
+  end
+
+  # Draws (or just measures, when draw is false) the whole scrollable body,
+  # top at y, and answers how tall it is.
+  def flow_content(canvas, left, y, room, draw)
+    top = y
+    y = flow_section(canvas, left, y, room, SECTIONS[0], draw)
+    y = flow_images(canvas, left, y, room, draw)
+    y = flow_paragraph(canvas, left, y, room, CREDIT_NOTE, Theme::FAINT, draw)
+    y += gap
+    index = 1
+    while index < SECTIONS.size
+      y = flow_section(canvas, left, y, room, SECTIONS[index], draw)
+      index += 1
+    end
+    y = flow_paragraph(canvas, left, y, room, LINK_INTRO, Theme::TEXT, draw)
+    y = flow_links(canvas, left, y, room, draw)
+    y = flow_paragraph(canvas, left, y, room, LINK_NOTE, Theme::FAINT, draw)
+    y = flow_paragraph(canvas, left, y, room, KEY_NOTE, Theme::FAINT, draw)
+    y - top
+  end
+
+  def flow_section(canvas, left, y, room, section, draw)
+    y = flow_heading(canvas, left, y, room, section[0], draw)
+    y = flow_paragraph(canvas, left, y, room, section[1], Theme::DIM, draw)
+    y + gap
+  end
+
+  def flow_heading(canvas, left, y, room, text, draw)
+    font = compact? ? Gfx::SMALL : Gfx::BOLD
+    lines = wrap_lines(canvas, text, room, font)
+    return y + (lines.size * heading_h) + 1 unless draw
+
+    lines.each_with_index { |line, index| canvas.text(left, y + (index * heading_h), line, Theme::TEXT, font) }
+    y + (lines.size * heading_h) + 1
+  end
+
+  def flow_paragraph(canvas, left, y, room, text, color, draw)
+    lines = wrap_lines(canvas, text, room, Gfx::SMALL)
+    return y + (lines.size * line_h) unless draw
+
+    lines.each_with_index { |line, index| canvas.text(left, y + (index * line_h), line, color, Gfx::SMALL) }
+    y + (lines.size * line_h)
+  end
+
+  def flow_images(canvas, left, y, room, draw)
+    if room >= 320
+      col_gap = 10
+      card_w = (room - col_gap) / 2
+      first = flow_image_card(canvas, left, y, card_w, 0, draw)
+      second = flow_image_card(canvas, left + card_w + col_gap, y, card_w, 1, draw)
+      y + [first, second].max
+    else
+      y = flow_image_card(canvas, left, y, room, 0, draw)
+      y += gap
+      flow_image_card(canvas, left, y, room, 1, draw)
+    end
+  end
+
+  def flow_image_card(canvas, x, y, card_w, index, draw)
+    pad = compact? ? 5 : 8
+    caption = index == 0 ? SHANNON_CAPTION : MOUSE_CAPTION
+    room = [card_w - (2 * pad), 20].max
+    lines = wrap_lines(canvas, caption, room, Gfx::SMALL)
+    limit = compact? ? 96 : TheseusAboutImages::WIDTH
+    img_w = [limit, room].min
+    img_w = 16 if img_w < 16
+    img_h = [(img_w * TheseusAboutImages::HEIGHT) / TheseusAboutImages::WIDTH, 1].max
+    card_h = pad + img_h + 4 + (lines.size * line_h) + pad
+    draw_image_card(canvas, x, y, card_w, card_h, img_w, img_h, lines, index) if draw
+    card_h
+  end
+
+  def draw_image_card(canvas, x, y, card_w, card_h, img_w, img_h, lines, index)
+    pad = compact? ? 5 : 8
+    radius = compact? ? 6 : 9
+    canvas.rrect(x, y, card_w, card_h, radius, Theme::FIELD)
+    canvas.rrect_line(x, y, card_w, card_h, radius, Theme::BORDER)
+    image = index == 0 ? TheseusAboutImages.shannon : TheseusAboutImages.mouse
+    ix = x + ((card_w - img_w) / 2)
+    iy = y + pad
+    if img_w == TheseusAboutImages::WIDTH && img_h == TheseusAboutImages::HEIGHT
+      canvas.draw(image, ix, iy)
+    else
+      canvas.scale(image, ix, iy, img_w, img_h)
+    end
+    ty = iy + img_h + 4
+    lines.each_with_index do |line, row|
+      canvas.text(x + pad, ty + (row * line_h), line, Theme::DIM, Gfx::SMALL)
+    end
+  end
+
+  def flow_links(canvas, left, y, room, draw)
+    row_h = compact? ? 26 : 34
+    index = 0
+    while index < LINK_LABELS.size
+      if draw
+        @link_rects[index] = [left, y, room, row_h]
+        draw_link_row(canvas, left, y, room, row_h, index)
+      end
+      y += row_h + 4
+      y = flow_paragraph(canvas, left + 2, y, room - 4, LINK_URLS[index], Theme::FAINT, draw)
+      y += gap + 2
+      index += 1
+    end
+    y
+  end
+
+  def draw_link_row(canvas, x, y, w, h, index)
+    radius = compact? ? 6 : 8
+    focused = @focus == index
+    hot = @hot == index
+    fill = Theme::FIELD
+    fill = Gfx.mix(fill, 0xFFFFFFFF, 0.10) if hot
+    fill = Gfx.mix(fill, Theme.accent, 0.16) if focused && !hot
+    canvas.rrect(x, y, w, h, radius, fill)
+    border = if focused
+               Theme.accent
+             elsif hot
+               Gfx.mix(Theme::BORDER, Theme::TEXT, 0.35)
+             else
+               Theme::BORDER
+             end
+    canvas.rrect_line(x, y, w, h, radius, border)
+    UI.focus_ring(canvas, x, y, w, h, radius) if focused
+    font = compact? ? Gfx::SMALL : Gfx::BOLD
+    label = "#{index + 1}  #{LINK_LABELS[index]}  ↗"
+    ty = y + ((h - (compact? ? 13 : 17)) / 2)
+    UI.text_fit(canvas, x + (compact? ? 8 : 12), ty, label, w - 24, Theme::TEXT, font)
+  end
+
+  # UI.wrap_to breaks at spaces only; this also splits a long word (a URL)
+  # so nothing is ever wider than room.
+  def wrap_lines(canvas, text, room, font)
+    lines = []
+    UI.wrap_to(canvas, text, room, font).each do |row|
+      if canvas.text_w(row, font) <= room
+        lines << row
+      else
+        split_long_row(canvas, row, room, font, lines)
+      end
+    end
+    lines
+  end
+
+  def split_long_row(canvas, row, room, font, lines)
+    rest = row
+    while rest.length > 1 && canvas.text_w(rest, font) > room
+      cut = 1
+      cut += 1 while cut < rest.length && canvas.text_w(rest[0, cut + 1], font) <= room
+      lines << rest[0, cut]
+      rest = rest[cut, rest.length - cut]
+    end
+    lines << rest unless rest.empty?
+  end
+end
+
 class Theseus < App
   include TheseusRules
   include TheseusUi
@@ -1174,7 +1563,7 @@ class Theseus < App
   include TheseusPainting
 
   attr_reader :machine, :start_cell, :goal_cell, :edit_mode, :cursor, :running, :retracing, :solved,
-              :hot_mode, :hot_action, :hot_cell, :hot_wall
+              :hot_mode, :hot_action, :hot_cell, :hot_wall, :hot_about, :about
 
   def title = 'Theseus'
   def icon_glyph = '◆'
@@ -1207,6 +1596,97 @@ class Theseus < App
     @motion = TheseusMotion.new
     @solved_tick = 0
     @focused = true
+    @about = TheseusAboutPanel.new(self)
+    @about_resume = false
+    @hot_about = false
+  end
+
+  # ---- about overlay ----
+
+  def about_open? = @about.open?
+
+  def open_about
+    return if @about.open?
+
+    @drag_wall = nil
+    clear_hover
+    @about_resume = @running
+    @running = false
+    @about.open
+  end
+
+  def close_about
+    return unless @about.open?
+
+    @about.close
+    @running = @about_resume
+    @about_resume = false
+    @hot_about = false
+    @last_tick = Port.ticks
+    invalidate
+  end
+
+  def toggle_about
+    @about.open? ? close_about : open_about
+  end
+
+  def activate_about_link(index)
+    return if index < 0 || index >= TheseusAboutPanel::LINK_URLS.size
+
+    @about.status = open_external_link(TheseusAboutPanel::LINK_URLS[index]).to_s
+    invalidate
+  end
+
+  def open_external_link(url)
+    if defined?(RubyOS)
+      RubyOS.open_url(url)
+    else
+      Clipboard.text = url
+      "Link copied: #{url}"
+    end
+  end
+
+  def about_mouse(event)
+    if event.kind == 'leave' || (event.kind == 'move' && event.x < 0 && event.y < 0)
+      @about.clear_hover
+      clear_about_hover
+      return
+    end
+    case event.kind
+    when 'move' then about_hover(event.x, event.y)
+    when 'wheel' then @about.scroll_by(event.wheel * @about.wheel_step)
+    when 'down' then about_press(event.x, event.y)
+    end
+  end
+
+  def about_hover(x, y)
+    hot_button = about_button_at?(x, y)
+    if hot_button != @hot_about
+      @hot_about = hot_button
+      invalidate
+    end
+    @about.hover(x, y, hot_button)
+  end
+
+  def clear_about_hover
+    return unless @hot_about
+
+    @hot_about = false
+    invalidate
+  end
+
+  def about_press(x, y)
+    if about_button_at?(x, y)
+      close_about
+      return
+    end
+    link = @about.link_at(x, y)
+    if link >= 0
+      @about.focus_link(link)
+      activate_about_link(link)
+    elsif !UI.inside?(@about.panel_rect, x, y)
+      close_about
+    end
   end
 
   # ---- actions ----
@@ -1399,6 +1879,7 @@ class Theseus < App
     return unless @focused
 
     invalidate if motion_redraw?(now) || solve_pulse_animating?(now)
+    return if @about.open?
     return unless @running
     return if now < @last_tick || now - @last_tick < STEP_TICKS
 
@@ -1428,7 +1909,12 @@ class Theseus < App
   end
 
   def key(event)
+    if @about.open?
+      about_key(event)
+      return
+    end
     case event.name
+    when 'a', 'A' then open_about
     when 'left', 'right', 'up', 'down' then arrow_key(event)
     when 'space', 's' then step_once
     when 'p' then toggle_run
@@ -1437,6 +1923,13 @@ class Theseus < App
     when 'r' then reset_all
     when '1', '2', '3' then self.edit_mode = event.name.to_i - 1
     when 'tab' then self.edit_mode = (@edit_mode + (event.shift ? 2 : 1)) % 3
+    end
+  end
+
+  def about_key(event)
+    case event.name
+    when 'esc', 'escape', 'a', 'A' then close_about
+    else @about.key(event)
     end
   end
 
@@ -1462,6 +1955,14 @@ class Theseus < App
   end
 
   def mouse(event)
+    if @about.open?
+      about_mouse(event)
+      return
+    end
+    if event.kind == 'down' && about_button_at?(event.x, event.y)
+      open_about
+      return
+    end
     if event.kind == 'leave' || (event.kind == 'move' && event.x < 0 && event.y < 0)
       clear_hover
       return
@@ -1475,31 +1976,37 @@ class Theseus < App
   end
 
   def clear_hover
-    return if @hot_mode < 0 && @hot_action < 0 && @hot_cell < 0 && @hot_wall.nil?
+    return if @hot_mode < 0 && @hot_action < 0 && @hot_cell < 0 && @hot_wall.nil? && !@hot_about
 
     @hot_mode = -1
     @hot_action = -1
     @hot_cell = -1
     @hot_wall = nil
+    @hot_about = false
     invalidate
   end
 
   def hover_at(x, y)
-    mode = mode_button_at(x, y)
-    action = action_button_at(x, y)
-    cell = cell_at(x, y)
-    wall = @edit_mode == WALL_MODE ? wall_at(x, y) : nil
-    hot_cell = @edit_mode == WALL_MODE ? -1 : cell
-    return if mode == @hot_mode && action == @hot_action && hot_cell == @hot_cell && wall == @hot_wall
+    about = about_button_at?(x, y)
+    mode = about ? -1 : mode_button_at(x, y)
+    action = about ? -1 : action_button_at(x, y)
+    cell = about ? -1 : cell_at(x, y)
+    wall = @edit_mode == WALL_MODE && !about ? wall_at(x, y) : nil
+    hot_cell = @edit_mode == WALL_MODE || about ? -1 : cell
+    return if mode == @hot_mode && action == @hot_action && hot_cell == @hot_cell &&
+              wall == @hot_wall && about == @hot_about
 
     @hot_mode = mode
     @hot_action = action
     @hot_cell = hot_cell
     @hot_wall = wall
+    @hot_about = about
     invalidate
   end
 
   def press_at(x, y)
+    return open_about if about_button_at?(x, y)
+
     action = action_button_at(x, y)
     return activate_action(action) if action >= 0
 

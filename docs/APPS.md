@@ -90,6 +90,9 @@ What users expect of every app:
 
 - `RubyOS.launch('Notes')`, `RubyOS.open_file('Code', 'hello.rb')`
 - `RubyOS.wm.notify('Saved')` shows a toast.
+- `RubyOS.open_url(url)` asks the browser page around RubyOS to open an http/https address in a new tab
+  (HostLink's open-URL mailbox, polled by `web/desktop.js`). Without the browser page the link is copied to
+  `Clipboard.text` and a "Link copied: …" toast is shown instead. See `lib/open_url.rb`.
 - `RubyOS.wm.show_caption(heading, text, hint)` and `hide_caption`: a panel above the taskbar, over the
   windows, with two lines of text (`lib/wm_caption.rb`). The tour speaks with it. `Tour.start` starts the
   tour, `Tour.running?` asks; to change what it shows, edit `apps/tour_script.rb`, which is written with
@@ -231,6 +234,8 @@ dark surfaces, 8–10 px rounded corners, 16 px margins, one accent color.
 ## Shared pieces (`lib/ui.rb`, `lib/clipboard.rb`)
 
 - `Clipboard.text`, `Clipboard.text=`, `Clipboard.empty?`: one text for the whole system.
+- `RubyOS.open_url(url)` → message: opens a web link in the browser demo (or copies it and notifies
+  when no host page is there).
 - `ShareLink` (`apps/share_link.rb`): `ShareLink.in_browser?`, `ShareLink.link(name, text)` → the page
   address that opens the text in Code, `ShareLink.copy(name, text)` → copies it and answers what to tell
   the user. `Base64Url.encode`, `decode`, `valid?` (`lib/base64url.rb`). The link opens an app with

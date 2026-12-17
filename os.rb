@@ -31,6 +31,7 @@ require_relative 'lib/ui'
 require_relative 'lib/live'
 require_relative 'lib/wallpaper'
 require_relative 'lib/host_link'
+require_relative 'lib/open_url'
 require_relative 'lib/wm'
 require_relative 'lib/wm_personal'
 require_relative 'lib/wallpapers'
@@ -87,6 +88,12 @@ module RubyOS
       @wm.notify("No app called #{name}")
     end
     app
+  end
+
+  # opens a web link in a new browser tab in the browser demo; elsewhere
+  # copies it to the clipboard and says so in a toast (lib/open_url.rb)
+  def self.open_url(url)
+    OpenURL.open(@host_link, ShareLink.in_browser?, url)
   end
 
   # opens the file in a new window of the app
