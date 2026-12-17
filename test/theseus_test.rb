@@ -687,4 +687,99 @@ class TheseusAppTest < Minitest::Test
     readme = File.read(File.join(root, 'README.md'))
     assert_includes readme, '| Lodolite Games |'
   end
+
+  # ---- UI motion and feedback ----
+
+  def test_motion_progress_is_eased_and_finishes
+    motion = TheseusMotion.new(10)
+    refute motion.active?
+    assert_equal 256, motion.progress(0)
+    motion.start(2, 7, 100)
+    assert motion.active?
+    assert_equal [2, 7], [motion.from, motion.to]
+    assert_equal 0, motion.progress(100)
+    assert_equal 192, motion.progress(105)
+    refute motion.done?(109)
+    assert_equal 256, motion.progress(110)
+    assert motion.done?(110)
+    motion.finish
+    refute motion.active?
+  end
+
+  def test_motion_pause_resume_and_cancel
+    motion = TheseusMotion.new(12)
+    motion.start(0, 1, 0)
+    at_pause = motion.progress(4)
+    assert_equal 142, at_pause
+    motion.pause(4)
+    assert motion.paused?
+    assert_equal at_pause, motion.progress(20)
+    motion.resume(20)
+    refute motion.paused?
+    assert_equal 16, motion.start_tick
+    assert_equal at_pause, motion.progress(20)
+    assert_equal 228, motion.progress(24)
+    assert motion.done?(28)
+
+    motion.start(1, 2, 40)
+    motion.cancel
+    refute motion.active?
+    assert_equal 256, motion.progress(40)
+  end
+
+  def test_step_tweens_mouse_and_reset_mode_trace_cancel_motion
+    saved_ticks = Port.ticks
+    Port.ticks = 100
+    app = new_app
+    motion = app.instance_variable_get(:@motion)
+    app.key(key('space'))
+    assert motion.active?
+    assert_equal [0, 1], [motion.from, motion.to]
+    assert_equal 100, motion.start_tick
+    app.key(key('r'))
+    refute motion.active?
+
+    app.key(key('space'))
+    assert motion.active?
+    app.key(key('t'))
+    refute motion.active?
+    assert app.retracing
+
+    app.key(key('space'))
+    assert motion.active?
+    app.key(key('2', '2'))
+    refute motion.active?
+  ensure
+    Port.ticks = saved_ticks
+  end
+
+  def test_reaching_goal_keeps_final_tween_and_pulses_briefly
+    saved_ticks = Port.ticks
+    Port.ticks = 200
+    app = new_app
+    app.goal_cell = cell(0, 1)
+    app.key(key('space'))
+    assert app.solved
+    motion = app.instance_variable_get(:@motion)
+    assert motion.active?
+    assert_equal [0, 1], [motion.from, motion.to]
+    assert_equal 200, app.instance_variable_get(:@solved_tick)
+    assert_equal 230, app.solved_pulse_strength(200)
+    assert app.solve_pulse_animating?(200)
+    refute app.solve_pulse_animating?(200 + TheseusUi::SOLVE_PULSE_TICKS)
+    assert_equal 160, app.solved_pulse_strength(200 + TheseusUi::SOLVE_PULSE_TICKS)
+  ensure
+    Port.ticks = saved_ticks
+  end
+
+  def test_drag_updates_hot_wall_preview
+    app = new_app
+    first_x = app.grid_left + app.cell_size
+    first_y = app.grid_top + (app.cell_size / 2)
+    second_x = app.grid_left + (app.cell_size * 2)
+    second_y = app.grid_top + (app.cell_size / 2)
+    app.mouse(MouseStub.new('down', first_x, first_y))
+    app.mouse(MouseStub.new('drag', second_x, second_y))
+    assert_equal [cell(0, 1).index, E], app.hot_wall
+  end
 end

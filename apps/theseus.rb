@@ -516,6 +516,8 @@ module TheseusUi
   ARROW_DIRS = { 'up' => TheseusRules::NORTH, 'right' => TheseusRules::EAST,
                  'down' => TheseusRules::SOUTH, 'left' => TheseusRules::WEST }.freeze
   STEP_TICKS = 12
+  MOVE_TICKS = 12
+  SOLVE_PULSE_TICKS = 120
   DEFAULT_MAZE = [
     '+--+--+--+--+--+',
     '|              |',
@@ -590,7 +592,7 @@ module TheseusGeometry
 
   def board_left = (width - board_side) / 2
   def board_y = board_top + [(board_bottom - board_top - board_side) / 2, 0].max
-  def wall_thickness = [board_side / 95, 2].max.clamp(2, 4)
+  def wall_thickness = [board_side / 110, 2].max.clamp(2, 4)
   def board_pad = [wall_thickness + 2, 4].max
 
   def cell_size
@@ -668,6 +670,295 @@ module TheseusGeometry
   end
 end
 
+# UI-only tween clock for the mouse. Logic jumps between cells at once; the
+# painter asks this for an integer 0..256 eased progress between cells.
+class TheseusMotion
+  include TheseusUi
+
+  attr_reader :from, :to, :duration, :start_tick
+
+  def initialize(duration = MOVE_TICKS)
+    @duration = duration
+    @from = 0
+    @to = 0
+    @start_tick = 0
+    @paused_tick = -1
+    @active = false
+  end
+
+  def active? = @active
+  def paused? = @paused_tick >= 0
+
+  def start(from, to, now)
+    @from = from
+    @to = to
+    @start_tick = now
+    @paused_tick = -1
+    @active = true
+  end
+
+  def cancel
+    @active = false
+    @paused_tick = -1
+  end
+
+  def finish
+    @active = false
+    @paused_tick = -1
+  end
+
+  def pause(now)
+    return if !@active || @paused_tick >= 0
+
+    @paused_tick = now
+  end
+
+  def resume(now)
+    return if @paused_tick < 0
+
+    elapsed_pause = now - @paused_tick
+    @start_tick += elapsed_pause if elapsed_pause > 0
+    @paused_tick = -1
+  end
+
+  def done?(now)
+    !@active || elapsed(now) >= @duration
+  end
+
+  # Ease-out quadratic, returning 0..256 so callers can stay in Integers.
+  def progress(now)
+    return 256 unless @active
+
+    ticks = elapsed(now)
+    return 0 if ticks <= 0
+    return 256 if ticks >= @duration
+
+    scaled = (ticks * 256) / @duration
+    256 - (((256 - scaled) * (256 - scaled)) / 256)
+  end
+
+  private
+
+  def elapsed(now)
+    return now - @start_tick if @paused_tick < 0
+
+    @paused_tick - @start_tick
+  end
+end
+
+# Markers, mouse, wall previews and solved-goal feedback drawn over the maze.
+module TheseusVisuals
+  include TheseusRules
+  include TheseusUi
+
+  def draw_cell_markers(canvas)
+    draw_start_marker(canvas, @start_cell.index)
+    draw_goal_marker(canvas, @goal_cell.index)
+  end
+
+  def draw_start_marker(canvas, index)
+    x = cell_x(index)
+    y = cell_y(index)
+    size = cell_size
+    if size >= 18
+      r = [size / 10, 3].max
+      cx = x + r + 5
+      cy = y + r + 5
+      canvas.circle(cx, cy, r, Theme::BLUE)
+      canvas.circle(cx, cy, [r - 2, 1].max, Gfx.mix(Theme::PANEL, Theme::BLUE, 0.35))
+      canvas.circle(cx, cy, [r / 3, 1].max, Theme::TEXT)
+      draw_marker_label(canvas, x + 4, y + size - 15, 'Start', Theme::BLUE) if size >= 44
+    else
+      r = [size / 8, 1].max
+      canvas.circle(x + r + 1, y + r + 1, r, Theme::BLUE)
+    end
+  end
+
+  def draw_goal_marker(canvas, index)
+    x = cell_x(index)
+    y = cell_y(index)
+    size = cell_size
+    if size >= 18
+      draw_cheese_wedge(canvas, x, y, size)
+      return unless size >= 44
+
+      text_w = canvas.text_w('Goal', Gfx::SMALL)
+      draw_marker_label(canvas, x + size - text_w - 4, y + size - 15, 'Goal', Theme::GREEN)
+    else
+      canvas.tri(x + size - 4, y + 1, x + size - 1, y + 1, x + size - 1, y + 4, Theme::YELLOW)
+    end
+  end
+
+  def draw_cheese_wedge(canvas, x, y, size)
+    w = [size / 4, 5].max
+    cx = x + size - 7 - (w / 2)
+    cy = y + 7 + (w / 2)
+    canvas.tri(cx - w, cy + (w / 2), cx + w, cy + (w / 2), cx - w, cy - (w / 2), Theme::YELLOW)
+    hole = [size / 22, 1].max
+    hole_color = Gfx.mix(Theme::YELLOW, Theme::WINDOW, 0.55)
+    canvas.circle(cx - (w / 4), cy + (w / 5), hole, hole_color)
+    canvas.circle(cx + (w / 5), cy + (w / 3), [hole - 1, 1].max, hole_color)
+    canvas.line(cx - w, cy + (w / 2), cx + w, cy + (w / 2), Gfx.mix(Theme::YELLOW, Theme::ORANGE, 0.45))
+  end
+
+  def draw_marker_label(canvas, x, y, label, color)
+    canvas.text(x, y, label, Gfx.alpha(color, 215), Gfx::SMALL)
+  end
+
+  def mouse_center
+    index = @machine.position.index
+    cx = cell_cx(index)
+    cy = cell_cy(index)
+    return [cx, cy] unless @motion.active?
+
+    from_x = cell_cx(@motion.from)
+    from_y = cell_cy(@motion.from)
+    to_x = cell_cx(@motion.to)
+    to_y = cell_cy(@motion.to)
+    progress = @motion.progress(Port.ticks)
+    [from_x + (((to_x - from_x) * progress) / 256),
+     from_y + (((to_y - from_y) * progress) / 256)]
+  end
+
+  def draw_mouse(canvas)
+    cx, cy = mouse_center
+    direction = @machine.heading
+    dx = COL_DELTA[direction]
+    dy = ROW_DELTA[direction]
+    side_x = -dy
+    side_y = dx
+    size = cell_size
+    r = [size / 6, 2].max
+    dark = Gfx.mix(Theme.accent, Theme::WINDOW, 0.45)
+    light = Gfx.mix(Theme.accent, Theme::TEXT, 0.50)
+    draw_mouse_tail(canvas, cx, cy, dx, dy, side_x, side_y, size, light) if size >= 10
+    draw_mouse_ears(canvas, cx, cy, dx, dy, side_x, side_y, r, light) if size >= 12
+    canvas.circle(cx, cy, r + 1, dark) if size >= 12
+    canvas.circle(cx, cy, r, Theme.accent)
+    draw_mouse_arrow(canvas, cx, cy, dx, dy, side_x, side_y, r, size) if size >= 26
+    draw_mouse_face(canvas, cx, cy, dx, dy, side_x, side_y, r, size, light)
+  end
+
+  def draw_mouse_tail(canvas, cx, cy, dx, dy, side_x, side_y, size, color)
+    length = [size / 6, 3].max
+    side = [size / 14, 1].max
+    start_x = cx - (dx * 2)
+    start_y = cy - (dy * 2)
+    mid_x = cx - (dx * (2 + (length / 2))) + (side_x * side)
+    mid_y = cy - (dy * (2 + (length / 2))) + (side_y * side)
+    end_x = cx - (dx * (2 + length)) + (side_x * (side * 2))
+    end_y = cy - (dy * (2 + length)) + (side_y * (side * 2))
+    tail_color = Gfx.alpha(color, 210)
+    canvas.line(start_x, start_y, mid_x, mid_y, tail_color)
+    canvas.line(mid_x, mid_y, end_x, end_y, tail_color)
+  end
+
+  def draw_mouse_ears(canvas, cx, cy, dx, dy, side_x, side_y, r, color)
+    ear_r = [r / 2, 1].max
+    back = [r / 3, 1].max
+    side = [r, 2].max
+    ex = cx - (dx * back)
+    ey = cy - (dy * back)
+    canvas.circle(ex + (side_x * side), ey + (side_y * side), ear_r, color)
+    canvas.circle(ex - (side_x * side), ey - (side_y * side), ear_r, color)
+  end
+
+  def draw_mouse_face(canvas, cx, cy, dx, dy, side_x, side_y, r, size, light)
+    if size >= 26
+      nose_r = [r / 3, 2].max
+      canvas.circle(cx + (dx * (r + nose_r)), cy + (dy * (r + nose_r)), nose_r, light)
+    else
+      reach = [size / 4, 2].max
+      half = [r / 2, 1].max
+      bx = cx + (dx * r)
+      by = cy + (dy * r)
+      canvas.tri(cx + (dx * (r + reach)), cy + (dy * (r + reach)),
+                 bx + (side_x * half), by + (side_y * half),
+                 bx - (side_x * half), by - (side_y * half), light)
+    end
+    dark = Gfx.mix(Theme.accent, Theme::WINDOW, 0.45)
+    draw_mouse_eyes(canvas, cx, cy, dx, dy, side_x, side_y, r, size, dark)
+  end
+
+  def draw_mouse_eyes(canvas, cx, cy, dx, dy, side_x, side_y, r, size, color)
+    if size >= 16
+      eye_r = [r / 4, 1].max
+      forward = [r / 3, 1].max
+      side = [r / 2, 2].max
+      canvas.circle(cx + (dx * forward) + (side_x * side), cy + (dy * forward) + (side_y * side), eye_r, color)
+      canvas.circle(cx + (dx * forward) - (side_x * side), cy + (dy * forward) - (side_y * side), eye_r, color)
+    else
+      offset = [r / 2, 1].max
+      canvas.fill(cx + (dx * offset) + (side_x * offset), cy + (dy * offset) + (side_y * offset),
+                  1, 1, Theme::WINDOW)
+    end
+  end
+
+  def draw_mouse_arrow(canvas, cx, cy, dx, dy, side_x, side_y, r, size)
+    nose_r = [r / 3, 2].max
+    tip = [r + (size / 4), (size / 2) - 2].min
+    base = r + nose_r + 2
+    return if tip - base < 2
+
+    half = [size / 14, 2].max
+    tip_x = cx + (dx * tip)
+    tip_y = cy + (dy * tip)
+    base_x = cx + (dx * base)
+    base_y = cy + (dy * base)
+    canvas.tri(tip_x, tip_y, base_x + (side_x * half), base_y + (side_y * half),
+               base_x - (side_x * half), base_y - (side_y * half), Theme::TEXT)
+  end
+
+  def draw_wall_preview(canvas, thickness)
+    return unless @edit_mode == WALL_MODE && @hot_wall
+
+    cell = @hot_wall[0]
+    direction = @hot_wall[1]
+    row = cell / GRID
+    col = cell % GRID
+    pad = compact? ? 2 : 5
+    band = thickness + (pad * 2)
+    if direction == EAST
+      draw_v_wall(canvas, row, col + 1, band, Gfx.alpha(Theme::YELLOW, 70))
+      draw_v_wall(canvas, row, col + 1, thickness + 2, Gfx.alpha(Theme::YELLOW, 185))
+    else
+      draw_h_wall(canvas, row + 1, col, band, Gfx.alpha(Theme::YELLOW, 70))
+      draw_h_wall(canvas, row + 1, col, thickness + 2, Gfx.alpha(Theme::YELLOW, 185))
+    end
+  end
+
+  def draw_goal_pulse(canvas)
+    return unless @solved
+
+    index = @goal_cell.index
+    x = cell_x(index)
+    y = cell_y(index)
+    size = cell_size
+    strength = solved_pulse_strength(Port.ticks)
+    radius = [size / 6, 2].max
+    canvas.rrect(x + 1, y + 1, size - 2, size - 2, radius, Gfx.alpha(Theme::GREEN, strength / 3))
+    inset = [size / 10, 2].max
+    canvas.rrect_line(x + inset, y + inset, size - (inset * 2), size - (inset * 2),
+                      radius, Gfx.alpha(Theme::GREEN, strength))
+  end
+
+  def solved_pulse_strength(now)
+    elapsed = now - @solved_tick
+    return 160 if elapsed < 0 || elapsed >= SOLVE_PULSE_TICKS
+
+    phase = ((elapsed % 40) * 256) / 40
+    wave = 128 - (phase - 128).abs
+    230 - ((wave * 110) / 128)
+  end
+
+  def solve_pulse_animating?(now)
+    return false unless @solved
+
+    elapsed = now - @solved_tick
+    elapsed >= 0 && elapsed < SOLVE_PULSE_TICKS
+  end
+end
+
 # Drawing the header, maze, trail, memory arrows, mouse, walls and controls.
 module TheseusPainting
   include TheseusRules
@@ -729,6 +1020,8 @@ module TheseusPainting
     draw_trail(canvas)
     draw_memory_arrows(canvas)
     draw_walls(canvas)
+    draw_goal_pulse(canvas)
+    draw_cell_markers(canvas)
     draw_mouse(canvas)
     draw_cursor(canvas)
   end
@@ -741,35 +1034,26 @@ module TheseusPainting
       color = Theme::PANEL
       color = Gfx.mix(color, Theme::BLUE, 0.22) if index == @start_cell.index
       color = Gfx.mix(color, Theme::GREEN, 0.22) if index == @goal_cell.index
-      color = Gfx.mix(color, 0xFFFFFFFF, 0.10) if index == @hot_cell
+      color = Gfx.mix(color, Theme::YELLOW, 0.16) if index == @hot_cell
       canvas.fill(x + 1, y + 1, [cell_size - 2, 1].max, [cell_size - 2, 1].max, color)
-      draw_cell_letters(canvas, index, x, y) if cell_size >= 16
       index += 1
     end
   end
 
-  def draw_cell_letters(canvas, index, x, y)
-    marker = if index == @start_cell.index
-               'S'
-             elsif index == @goal_cell.index
-               'G'
-             end
-    return if marker.nil?
-
-    color = index == @start_cell.index ? Theme::BLUE : Theme::GREEN
-    font = cell_size >= 30 ? Gfx::BOLD : Gfx::SMALL
-    canvas.text(x + 3, y + 2, marker, color, font)
-  end
-
   def draw_trail(canvas)
     color = @retracing ? Theme::YELLOW : Theme::BLUE
-    @trail.each do |segment|
+    count = @trail.size
+    index = 0
+    while index < count
+      segment = @trail[index]
+      alpha = 60 + ((150 * (index + 1)) / count)
       x0 = cell_cx(segment[0])
       y0 = cell_cy(segment[0])
       x1 = cell_cx(segment[1])
       y1 = cell_cy(segment[1])
-      canvas.line(x0, y0, x1, y1, color)
-      canvas.line(x0 + 1, y0 + 1, x1 + 1, y1 + 1, Gfx.alpha(color, 150))
+      canvas.line(x0, y0, x1, y1, Gfx.alpha(color, alpha))
+      canvas.line(x0 + 1, y0 + 1, x1 + 1, y1 + 1, Gfx.alpha(color, alpha / 2))
+      index += 1
     end
   end
 
@@ -777,19 +1061,41 @@ module TheseusPainting
     return if cell_size < 18
 
     font = cell_size >= 34 ? Gfx::UI : Gfx::SMALL
-    color = Gfx.alpha(Theme::DIM, cell_size >= 34 ? 150 : 110)
+    route = trail_cells_mask
+    current = @machine.position.index
     index = 0
     while index < N_CELLS
       direction = @machine.memory[index]
       x = cell_x(index)
       y = cell_y(index)
+      color = memory_arrow_color(index, current, route)
       canvas.text_center(x, y, cell_size, cell_size, ARROWS[direction], color, font)
       index += 1
     end
   end
 
+  def trail_cells_mask
+    mask = 1 << @start_cell.index
+    @trail.each do |segment|
+      mask |= (1 << segment[0]) | (1 << segment[1])
+    end
+    mask
+  end
+
+  def memory_arrow_color(index, current, route)
+    return Gfx.alpha(@retracing ? Theme::YELLOW : Theme::TEXT, 245) if index == current
+
+    if ((route >> index) & 1) == 1
+      base = @retracing ? Theme::YELLOW : Theme::BLUE
+      return Gfx.alpha(Gfx.mix(base, Theme::TEXT, 0.35), 220)
+    end
+
+    Gfx.alpha(Theme::DIM, cell_size >= 34 ? 150 : 115)
+  end
+
   def draw_walls(canvas)
     thickness = wall_thickness
+    draw_wall_preview(canvas, thickness)
     h_mask = @machine.maze.horizontal_mask
     v_mask = @machine.maze.vertical_mask
     row = 0
@@ -810,7 +1116,6 @@ module TheseusPainting
       end
       row += 1
     end
-    draw_hot_wall(canvas, thickness) if @edit_mode == WALL_MODE && @hot_wall
   end
 
   def draw_h_wall(canvas, row, col, thickness, color)
@@ -823,34 +1128,6 @@ module TheseusPainting
     x = grid_left + (col * cell_size)
     y = grid_top + (row * cell_size)
     canvas.fill(x - (thickness / 2), y - (thickness / 2), thickness, cell_size + thickness, color)
-  end
-
-  def draw_hot_wall(canvas, thickness)
-    cell = @hot_wall[0]
-    direction = @hot_wall[1]
-    row = cell / GRID
-    col = cell % GRID
-    if direction == EAST
-      draw_v_wall(canvas, row, col + 1, thickness + 2, Theme::YELLOW)
-    else
-      draw_h_wall(canvas, row + 1, col, thickness + 2, Theme::YELLOW)
-    end
-  end
-
-  def draw_mouse(canvas)
-    index = @machine.position.index
-    cx = cell_cx(index)
-    cy = cell_cy(index)
-    direction = @machine.heading
-    dx = COL_DELTA[direction]
-    dy = ROW_DELTA[direction]
-    reach = [cell_size / 3, 3].max
-    tip_x = cx + (dx * reach)
-    tip_y = cy + (dy * reach)
-    half = [cell_size / 6, 2].max
-    canvas.tri(tip_x, tip_y, cx - (dy * half), cy + (dx * half),
-               cx + (dy * half), cy - (dx * half), Theme::TEXT)
-    canvas.circle(cx, cy, [cell_size / 6, 2].max, Theme.accent)
   end
 
   def draw_cursor(canvas)
@@ -893,6 +1170,7 @@ class Theseus < App
   include TheseusRules
   include TheseusUi
   include TheseusGeometry
+  include TheseusVisuals
   include TheseusPainting
 
   attr_reader :machine, :start_cell, :goal_cell, :edit_mode, :cursor, :running, :retracing, :solved,
@@ -926,12 +1204,16 @@ class Theseus < App
     @hot_wall = nil
     @drag_wall = nil
     @last_tick = 0
+    @motion = TheseusMotion.new
+    @solved_tick = 0
+    @focused = true
   end
 
   # ---- actions ----
 
   def step_once
     stop_animation
+    cancel_motion
     advance_autopilot
   end
 
@@ -939,6 +1221,7 @@ class Theseus < App
     if @running
       @running = false
     else
+      @motion.cancel
       @message = ''
       @running = true
       @retracing = false if @machine.status == SOLVED
@@ -949,10 +1232,12 @@ class Theseus < App
 
   def start_retrace
     stop_animation
+    cancel_motion
     @machine.start_goal_run(@start_cell)
     @retracing = true
     @running = true
     @solved = false
+    @solved_tick = 0
     @steps = 0
     @moves = 0
     @bumps = 0
@@ -965,9 +1250,11 @@ class Theseus < App
 
   def reset_all
     stop_animation
+    cancel_motion
     @machine.reset_memory(EAST)
     @machine.start_explore(@start_cell)
     @solved = false
+    @solved_tick = 0
     @retracing = false
     @steps = 0
     @moves = 0
@@ -983,6 +1270,7 @@ class Theseus < App
     if result.nil?
       stop_animation
       @solved = true
+      @solved_tick = Port.ticks if @solved_tick == 0
       @message = "Solved in #{@steps} steps." if @message.empty?
       invalidate
       return
@@ -999,11 +1287,13 @@ class Theseus < App
     if result.moved
       @moves += 1
       @trail << [result.from.index, result.to.index]
+      @motion.start(result.from.index, result.to.index, Port.ticks)
     end
     if result.reached_goal
       was_retracing = @retracing
       stop_animation
       @solved = true
+      @solved_tick = Port.ticks
       @retracing = false
       @message = if was_retracing
                    "Retraced the learned route in #{@steps} steps!"
@@ -1021,22 +1311,32 @@ class Theseus < App
     @running = false
   end
 
+  def cancel_motion
+    @motion.cancel
+  end
+
   # ---- editing ----
 
   def edit_mode=(mode)
     @edit_mode = mode
     @cursor = @start_cell.index if mode == START_MODE
     @cursor = @goal_cell.index if mode == GOAL_MODE
+    @hot_wall = nil
+    @hot_cell = -1
+    @drag_wall = nil
+    cancel_motion
     @message = ''
     invalidate
   end
 
   def start_cell=(cell)
     stop_animation
+    cancel_motion
     @start_cell = cell
     @cursor = cell.index
     @machine.start_explore(cell)
     @solved = false
+    @solved_tick = 0
     @retracing = false
     @steps = 0
     @moves = 0
@@ -1049,6 +1349,7 @@ class Theseus < App
 
   def goal_cell=(cell)
     stop_animation
+    cancel_motion
     was_solved = @machine.status == SOLVED
     @goal_cell = cell
     @cursor = cell.index
@@ -1062,6 +1363,7 @@ class Theseus < App
       @trail = []
     end
     @solved = false
+    @solved_tick = 0
     @retracing = false
     @message = "Goal set to #{cell}."
     invalidate
@@ -1069,6 +1371,7 @@ class Theseus < App
 
   def toggle_wall_at(cell, direction)
     stop_animation
+    cancel_motion
     @machine.toggle_wall(cell, direction)
     @message = ''
     invalidate
@@ -1084,14 +1387,44 @@ class Theseus < App
 
   # ---- events ----
 
-  def tick
-    return unless @running
+  def window_focused?
+    return true unless defined?(RubyOS)
 
+    RubyOS.wm.focused == window
+  end
+
+  def tick
     now = Port.ticks
+    update_focus(now)
+    return unless @focused
+
+    invalidate if motion_redraw?(now) || solve_pulse_animating?(now)
+    return unless @running
     return if now < @last_tick || now - @last_tick < STEP_TICKS
 
     @last_tick = now
     advance_autopilot
+  end
+
+  def update_focus(now)
+    focused = window_focused?
+    return if focused == @focused
+
+    @focused = focused
+    if focused
+      @motion.resume(now)
+      @last_tick = now
+      invalidate
+    else
+      @motion.pause(now)
+    end
+  end
+
+  def motion_redraw?(now)
+    return false unless @motion.active?
+
+    @motion.finish if @motion.done?(now)
+    true
   end
 
   def key(event)
@@ -1178,6 +1511,7 @@ class Theseus < App
       return if wall.nil?
 
       @drag_wall = wall
+      @hot_wall = wall
       toggle_wall_at(TheseusCell.from_index(wall[0]), wall[1])
     else
       cell = cell_at(x, y)
@@ -1195,6 +1529,10 @@ class Theseus < App
     return unless @edit_mode == WALL_MODE
 
     wall = wall_at(x, y)
+    if wall != @hot_wall
+      @hot_wall = wall
+      invalidate
+    end
     return if wall.nil? || wall == @drag_wall
 
     @drag_wall = wall
