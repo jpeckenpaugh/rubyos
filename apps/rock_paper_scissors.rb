@@ -605,6 +605,366 @@ class RpsContract
   end
 end
 
+# Canvas gesture icons for the three moves: rock, paper with a folded corner,
+# and scissors with crossed blades and finger loops.
+module RpsArt
+  def self.stroke(canvas, x0, y0, x1, y1, thickness, color, offset_x, offset_y)
+    t = thickness < 1 ? 1 : thickness
+    t += 1 if t.even?
+    half = t / 2
+    offset = -half
+    while offset <= half
+      ox = offset_x * offset
+      oy = offset_y * offset
+      canvas.line(x0 + ox, y0 + oy, x1 + ox, y1 + oy, color)
+      offset += 1
+    end
+    return if half < 1
+
+    canvas.circle(x0, y0, half, color)
+    canvas.circle(x1, y1, half, color)
+  end
+
+  def self.icon(canvas, move, cx, cy, size, color, fill)
+    r = size / 2
+    r = 4 if r < 4
+    if move == RpsMove::ROCK
+      draw_rock(canvas, cx, cy, r, color)
+    elsif move == RpsMove::PAPER
+      draw_paper(canvas, cx, cy, r, color, fill)
+    else
+      draw_scissors(canvas, cx, cy, r, color, fill)
+    end
+  end
+
+  def self.draw_rock(canvas, cx, cy, r, color)
+    light = Gfx.mix(color, 0xFFFFFFFF, 0.34)
+    dark = Gfx.mix(color, 0xFF000000, 0.3)
+    canvas.circle(cx, cy, r, color)
+    canvas.tri(cx - ((r * 3) / 5), cy - (r / 5),
+               cx - (r / 6), cy - ((r * 4) / 5),
+               cx + (r / 2), cy - (r / 3), light)
+    canvas.tri(cx + (r / 4), cy + (r / 4),
+               cx + ((r * 4) / 5), cy,
+               cx + (r / 2), cy + ((r * 3) / 5), dark)
+    canvas.line(cx - (r / 2), cy + (r / 3), cx + (r / 4), cy + ((r * 4) / 5), dark)
+  end
+
+  def self.draw_paper(canvas, cx, cy, r, color, fill)
+    left = cx - ((r * 3) / 5)
+    right = cx + ((r * 3) / 5)
+    top = cy - ((r * 4) / 5)
+    bottom = cy + ((r * 4) / 5)
+    fold = [(r * 3) / 5, 3].max
+    canvas.rrect(left, top, right - left, bottom - top, [r / 5, 2].max, color)
+    canvas.tri(right - fold, top - 1, right + 1, top - 1, right + 1, top + fold, fill)
+    canvas.tri(right - fold, top, right, top + fold, right - fold, top + fold,
+               Gfx.mix(color, 0xFFFFFFFF, 0.45))
+    return if r < 8
+
+    ink = Gfx.mix(color, 0xFF000000, 0.25)
+    canvas.line(left + (r / 4), cy - (r / 5), right - (r / 3), cy - (r / 5), ink)
+    canvas.line(left + (r / 4), cy + (r / 7), right - (r / 4), cy + (r / 7), ink)
+  end
+
+  def self.draw_scissors(canvas, cx, cy, r, color, fill)
+    thickness = [(r / 4), 2].max
+    lip = (r * 11) / 20
+    canvas.line(cx - ((r * 3) / 4), cy - ((r * 4) / 5), cx + lip, cy + ((r * 3) / 5), color)
+    canvas.line(cx + ((r * 3) / 4), cy - ((r * 4) / 5), cx - lip, cy + ((r * 3) / 5), color)
+    loop_r = [(r * 3) / 10, 2].max
+    draw_loop(canvas, cx + lip, cy + ((r * 3) / 5), loop_r, thickness, color, fill)
+    draw_loop(canvas, cx - lip, cy + ((r * 3) / 5), loop_r, thickness, color, fill)
+    canvas.circle(cx, cy, [r / 8, 1].max, Gfx.mix(color, 0xFF000000, 0.35))
+  end
+
+  def self.draw_loop(canvas, cx, cy, outer, thickness, color, fill)
+    canvas.circle(cx, cy, outer, color)
+    inner = outer - thickness
+    canvas.circle(cx, cy, inner, fill) if inner >= 1
+  end
+end
+
+module RpsView
+  MOVE_COUNT = 3
+  MOVE_LETTERS = %w[R P S].freeze
+  MOVE_NAMES = %w[Rock Paper Scissors].freeze
+  MOVE_COLORS = [0xFFF59E0B, 0xFF4C9AFF, 0xFF38D6C4].freeze
+
+  def draw_header(canvas)
+    if tiny?
+      draw_tiny_header(canvas)
+    elsif compact?
+      draw_compact_header(canvas)
+    else
+      draw_normal_header(canvas)
+    end
+  end
+
+  def draw_tiny_header(canvas)
+    round = "R#{state.round}/#{state.rounds}"
+    canvas.text(margin, margin - 1, round, Theme::TEXT, Gfx::SMALL)
+    x = margin + canvas.text_w(round, Gfx::SMALL) + 5
+    x += draw_progress_pills(canvas, x, margin + 4, :tiny) + 5
+    right = width - margin
+    right = draw_chip_right(canvas, right, 3, 12, "AI #{state.losses}", Theme::ORANGE) - 2
+    right = draw_chip_right(canvas, right, 3, 12, "You #{state.wins}", Theme::GREEN) - 2
+    label = "D#{state.draws}"
+    chip_w = canvas.text_w(label, Gfx::SMALL) + 8
+    draw_chip_right(canvas, right, 3, 12, label, Theme::DIM) if right - chip_w >= x
+  end
+
+  def draw_compact_header(canvas)
+    round = "Round #{state.round}/#{state.rounds}"
+    canvas.text(margin, margin, round, Theme::TEXT, Gfx::BOLD)
+    right = width - margin
+    right = draw_chip_right(canvas, right, margin - 1, 16, "AI #{state.losses}", Theme::ORANGE) - 4
+    right = draw_chip_right(canvas, right, margin - 1, 16, "You #{state.wins}", Theme::GREEN) - 4
+    draws = "D #{state.draws}"
+    draws_w = canvas.text_w(draws, Gfx::SMALL) + 16
+    title_end = margin + canvas.text_w(round, Gfx::BOLD)
+    draw_chip_right(canvas, right, margin - 1, 16, draws, Theme::DIM) if right - draws_w >= title_end + 4
+    pills_w = draw_progress_pills(canvas, margin, margin + 20, :compact)
+    seed = "Seed #{@seed}  •  #{phase_word}"
+    seed_x = margin + pills_w + 8
+    UI.text_fit(canvas, seed_x, margin + 17, seed, width - margin - seed_x, Theme::DIM, Gfx::SMALL)
+  end
+
+  def draw_normal_header(canvas)
+    canvas.text(margin, margin, "Round #{state.round} of #{state.rounds}", Theme::TEXT, Gfx::TITLE)
+    right = width - margin
+    right = draw_chip_right(canvas, right, margin + 4, 20, "Draws #{state.draws}", Theme::DIM) - 6
+    right = draw_chip_right(canvas, right, margin + 4, 20, "AI #{state.losses}", Theme::ORANGE) - 6
+    draw_chip_right(canvas, right, margin + 4, 20, "You #{state.wins}", Theme::GREEN)
+    pills_w = draw_progress_pills(canvas, margin, margin + 34, :normal)
+    seed = "Seed #{@seed}  •  #{phase_word}"
+    seed_x = margin + pills_w + 10
+    UI.text_fit(canvas, seed_x, margin + 29, seed, width - margin - seed_x, Theme::DIM, Gfx::SMALL)
+  end
+
+  def draw_chip_right(canvas, right_x, y, h, label, color)
+    w = canvas.text_w(label, Gfx::SMALL) + (h >= 16 ? 16 : 8)
+    x = right_x - w
+    fill = Gfx.mix(Theme::PANEL, color, 0.26)
+    border = Gfx.mix(Theme::BORDER, color, 0.55)
+    radius = h >= 16 ? h / 2 : 4
+    canvas.rrect(x, y, w, h, radius, fill)
+    canvas.rrect_line(x, y, w, h, radius, border)
+    canvas.text_center(x, y, w, h, label, Theme::TEXT, Gfx::SMALL)
+    x
+  end
+
+  def draw_progress_pills(canvas, x, y, style)
+    case style
+    when :tiny
+      pill_w = 5
+      pill_h = 4
+      gap = 2
+    when :compact
+      pill_w = 14
+      pill_h = 6
+      gap = 5
+    else
+      pill_w = 18
+      pill_h = 8
+      gap = 5
+    end
+    rounds = state.rounds
+    round = 1
+    while round <= rounds
+      canvas.rrect(x + ((round - 1) * (pill_w + gap)), y, pill_w, pill_h, pill_h / 2,
+                   progress_pill_color(round))
+      round += 1
+    end
+    (rounds * pill_w) + ((rounds - 1) * gap)
+  end
+
+  def progress_pill_color(round)
+    result = @round_results[round]
+    return Theme::GREEN if result == RpsOutcome::WIN
+    return Theme::ORANGE if result == RpsOutcome::LOSS
+    return Theme::DIM if result == RpsOutcome::DRAW
+    return Theme::BLUE if state.phase != RpsState::MATCH_OVER && round == state.round
+
+    Theme::BORDER
+  end
+
+  def phase_word
+    return 'match over' if state.phase == RpsState::MATCH_OVER
+
+    state.phase == RpsState::PLAYING ? 'playing' : 'idle'
+  end
+
+  def draw_moves(canvas)
+    index = 0
+    while index < MOVE_COUNT
+      draw_move_button(canvas, index)
+      index += 1
+    end
+  end
+
+  def draw_move_button(canvas, index)
+    x = move_button_x(index)
+    y = move_top
+    w = move_button_w
+    h = move_h
+    fill = Theme::PANEL
+    fill = Gfx.mix(fill, 0xFFFFFFFF, 0.1) if @hot == index
+    fill = Gfx.mix(fill, Theme.accent, 0.16) if @focus == index
+    radius = h < 32 ? 6 : 10
+    canvas.rrect(x, y, w, h, radius, fill)
+    canvas.rrect_line(x, y, w, h, radius, Theme::BORDER)
+    draw_move_content(canvas, index, x, y, w, h, fill)
+    UI.focus_ring(canvas, x, y, w, h, radius) if @focus == index
+  end
+
+  def draw_move_content(canvas, index, x, y, w, h, fill)
+    color = MOVE_COLORS[index]
+    if h >= 48 && w >= 84
+      draw_large_move(canvas, index, x, y, w, h, color, fill)
+    elsif h >= 34 && w >= 58
+      draw_compact_move(canvas, index, x, y, w, h, color, fill)
+    else
+      draw_tiny_move(canvas, index, x, y, w, h, color, fill)
+    end
+  end
+
+  def draw_large_move(canvas, index, x, y, w, h, color, fill)
+    icon = (h * 42 / 100).clamp(16, 30)
+    RpsArt.icon(canvas, index, x + (w / 2), y + (h / 2) - 9, icon, color, fill)
+    badge_x = x + 6
+    badge_y = y + 5
+    canvas.rrect(badge_x, badge_y, 14, 14, 4, Gfx.mix(fill, color, 0.25))
+    canvas.text_center(badge_x, badge_y, 14, 14, MOVE_LETTERS[index], color, Gfx::SMALL)
+    canvas.text_center(x, y + (h / 2) + 4, w, (h / 2) - 4, MOVE_NAMES[index], Theme::TEXT, Gfx::SMALL)
+  end
+
+  def draw_compact_move(canvas, index, x, y, w, h, color, fill)
+    icon = [(h - 14), 18].max
+    icon = 24 if icon > 24
+    RpsArt.icon(canvas, index, x + 18, y + (h / 2), icon, color, fill)
+    text_x = x + 34
+    text_w = w - 38
+    return if text_w <= 4
+
+    UI.text_fit(canvas, text_x, y + 2, MOVE_NAMES[index], text_w, Theme::TEXT, Gfx::SMALL)
+    canvas.text(text_x, y + 16, MOVE_LETTERS[index], color, Gfx::BOLD)
+  end
+
+  def draw_tiny_move(canvas, index, x, y, w, h, color, fill)
+    icon = w < 72 ? 14 : [(h - 14), 12].max
+    cx = w < 72 ? x + 11 : x + 13
+    RpsArt.icon(canvas, index, cx, y + (h / 2), icon, color, fill)
+    text_x = cx + 9
+    text_w = x + w - text_x - 3
+    if text_w < 18
+      canvas.text_center(x, y, w, h, MOVE_LETTERS[index], color, Gfx::BOLD)
+      return
+    end
+    UI.text_fit(canvas, text_x, y + 2, MOVE_NAMES[index], text_w, Theme::TEXT, Gfx::SMALL)
+    canvas.text(text_x, y + 15, MOVE_LETTERS[index], color, Gfx::SMALL)
+  end
+
+  def draw_reveal(canvas)
+    top = reveal_top
+    height_px = reveal_h
+    animating = reveal_animating?
+    ease = animating ? reveal_ease : 1.0
+    if tiny?
+      slide = animating ? ((1.0 - ease) * 6).to_i : 0
+      UI.text_fit(canvas, margin + slide, top, reveal_text, width - (2 * margin) - slide, reveal_color, Gfx::SMALL)
+      return
+    end
+    fill = Theme::FIELD
+    border = Theme::BORDER
+    if @last_round > 0
+      tint = outcome_tint
+      flash = animating ? (0.24 * (1.0 - ease)) : 0.0
+      fill = Gfx.mix(fill, tint, 0.16 + flash)
+      border = Gfx.mix(border, tint, 0.45 + (animating ? (0.25 * (1.0 - ease)) : 0.0))
+    end
+    radius = compact? ? 8 : 10
+    canvas.rrect(margin, top, width - (2 * margin), height_px, radius, fill)
+    canvas.rrect_line(margin, top, width - (2 * margin), height_px, radius, border)
+    slide = animating ? ((1.0 - ease) * 8).round : 0
+    text_room = width - (2 * margin) - 20
+    text_room = draw_reveal_icon(canvas, top, height_px, fill, ease, animating, text_room)
+    font = compact? ? Gfx::UI : Gfx::BOLD
+    y = compact? ? top + 4 : top + 6
+    UI.text_fit(canvas, margin + 10 + slide, y, reveal_text, text_room, reveal_color, font)
+    return if compact? || height_px < 42
+
+    UI.text_fit(canvas, margin + 10 + slide, top + 28, reveal_detail, text_room, Theme::DIM, Gfx::SMALL)
+  end
+
+  def draw_reveal_icon(canvas, top, height_px, fill, ease, animating, room)
+    return room unless !compact? && height_px >= 42 && @last_round > 0 && @last_ai >= 0 && width >= 360
+
+    size = animating ? (26 * (0.6 + (0.4 * ease))).round : 26
+    slide_x = animating ? ((1.0 - ease) * 14).round : 0
+    cx = width - margin - 24 + slide_x
+    cy = top + (height_px / 2)
+    RpsArt.icon(canvas, @last_ai, cx, cy, size, MOVE_COLORS[@last_ai], fill)
+    room - 42
+  end
+
+  def outcome_tint
+    return Theme::GREEN if @last_outcome == RpsOutcome::WIN
+    return Theme::ORANGE if @last_outcome == RpsOutcome::LOSS
+
+    Theme::DIM
+  end
+
+  def reveal_text
+    return @message unless @message.empty?
+    return match_result_text if state.phase == RpsState::MATCH_OVER
+    return last_round_text if @last_round > 0
+
+    'Choose Rock, Paper, or Scissors.'
+  end
+
+  def reveal_detail
+    return 'R / P / S play  •  N starts a new match with the same seed' unless @message.empty?
+    if state.phase == RpsState::MATCH_OVER
+      return "Final score: You #{state.wins}, AI #{state.losses}, Draws #{state.draws}"
+    end
+    return last_round_text if @last_round > 0
+
+    'Rock beats Scissors, Scissors beats Paper, Paper beats Rock.'
+  end
+
+  def last_round_text
+    "You #{RpsMove.label(@last_move)} vs AI #{RpsMove.label(@last_ai)} — #{RpsOutcome.word(@last_outcome)}"
+  end
+
+  def match_result_text
+    if state.wins > state.losses
+      "Match over — you win! (#{state.wins}-#{state.losses}-#{state.draws})"
+    elsif state.losses > state.wins
+      "Match over — AI wins (#{state.wins}-#{state.losses}-#{state.draws})"
+    else
+      "Match over — draw (#{state.wins}-#{state.losses}-#{state.draws})"
+    end
+  end
+
+  def reveal_color
+    return Theme::YELLOW unless @message.empty?
+    return Theme::GREEN if state.phase == RpsState::MATCH_OVER && state.wins > state.losses
+    return Theme::ORANGE if state.phase == RpsState::MATCH_OVER && state.losses > state.wins
+    return Theme::DIM if state.phase == RpsState::MATCH_OVER
+    return outcome_color if @last_round > 0
+
+    Theme::TEXT
+  end
+
+  def outcome_color
+    return Theme::GREEN if @last_outcome == RpsOutcome::WIN
+    return Theme::ORANGE if @last_outcome == RpsOutcome::LOSS
+
+    Theme::DIM
+  end
+end
+
 class RockPaperScissors < App
   MOVE_COUNT = 3
   FOCUS_NEW = 3
@@ -614,8 +974,11 @@ class RockPaperScissors < App
   MOVE_LETTERS = %w[R P S].freeze
   MOVE_NAMES = %w[Rock Paper Scissors].freeze
   MOVE_COLORS = [0xFFF59E0B, 0xFF4C9AFF, 0xFF38D6C4].freeze
+  REVEAL_TICKS = 20
 
   attr_reader :authority, :focus, :seed, :rounds
+
+  include RpsView
 
   def title = 'Rock Paper Scissors'
   def icon_glyph = 'R'
@@ -635,6 +998,9 @@ class RockPaperScissors < App
     @last_ai = -1
     @last_outcome = -1
     @history_scroll = 0
+    @reveal_active = false
+    @reveal_started_at = 0
+    @round_results = []
     new_match
   end
 
@@ -652,6 +1018,8 @@ class RockPaperScissors < App
       return
     end
     clear_round_reveal
+    clear_animations
+    @round_results = []
     @message = ''
     @history_scroll = 0
     invalidate
@@ -676,6 +1044,9 @@ class RockPaperScissors < App
       @last_ai = event['move']
     when RpsEvent::ROUND_RESOLVED
       @last_outcome = event['result']
+      @round_results[event['round']] = event['result']
+      @reveal_started_at = Port.ticks
+      @reveal_active = true
     end
   end
 
@@ -685,6 +1056,32 @@ class RockPaperScissors < App
     @last_ai = -1
     @last_outcome = -1
   end
+
+  def clear_animations
+    @reveal_active = false
+    @reveal_started_at = 0
+  end
+
+  def reveal_animating?
+    @reveal_active && (Port.ticks - @reveal_started_at) < REVEAL_TICKS
+  end
+
+  def reveal_ease
+    elapsed = Port.ticks - @reveal_started_at
+    return 1.0 if elapsed >= REVEAL_TICKS || elapsed < 0
+
+    progress = elapsed.to_f / REVEAL_TICKS
+    1.0 - ((1.0 - progress) * (1.0 - progress))
+  end
+
+  def tick
+    return unless @reveal_active
+
+    clear_animations unless reveal_animating?
+    invalidate
+  end
+
+  def closed = clear_animations
 
   def activate_focus
     return new_match if @focus == FOCUS_NEW
@@ -882,147 +1279,6 @@ class RockPaperScissors < App
     draw_footer(canvas)
   end
 
-  def draw_header(canvas)
-    if tiny?
-      draw_tiny_header(canvas)
-    elsif compact?
-      draw_compact_header(canvas)
-    else
-      draw_normal_header(canvas)
-    end
-  end
-
-  def draw_tiny_header(canvas)
-    text = "R#{state.round}/#{state.rounds}  #{state.wins}-#{state.losses}-#{state.draws}  S#{@seed}"
-    UI.text_fit(canvas, margin, margin - 1, text, width - (2 * margin), Theme::TEXT, Gfx::SMALL)
-  end
-
-  def draw_compact_header(canvas)
-    text = "Round #{state.round} of #{state.rounds}  •  You #{state.wins}  AI #{state.losses}  Draws #{state.draws}"
-    UI.text_fit(canvas, margin, margin, text, width - (2 * margin), Theme::TEXT, Gfx::BOLD)
-    seed = "Seed #{@seed}  •  #{phase_word}"
-    UI.text_fit(canvas, margin, margin + 18, seed, width - (2 * margin), Theme::DIM, Gfx::SMALL)
-  end
-
-  def draw_normal_header(canvas)
-    round = "Round #{state.round} of #{state.rounds}"
-    canvas.text(margin, margin, round, Theme::TEXT, Gfx::TITLE)
-    score = "You #{state.wins}  •  AI #{state.losses}  •  Draws #{state.draws}"
-    score_w = canvas.text_w(score, Gfx::BOLD)
-    canvas.text(width - margin - score_w, margin + 6, score, Theme::TEXT, Gfx::BOLD)
-    seed = "Seed #{@seed}  •  #{phase_word}"
-    canvas.text(margin, margin + 30, seed, Theme::DIM, Gfx::SMALL)
-  end
-
-  def phase_word
-    return 'match over' if state.phase == RpsState::MATCH_OVER
-
-    state.phase == RpsState::PLAYING ? 'playing' : 'idle'
-  end
-
-  def draw_moves(canvas)
-    index = 0
-    while index < MOVE_COUNT
-      draw_move_button(canvas, index)
-      index += 1
-    end
-  end
-
-  def draw_move_button(canvas, index)
-    x = move_button_x(index)
-    y = move_top
-    w = move_button_w
-    h = move_h
-    fill = Theme::PANEL
-    fill = Gfx.mix(fill, 0xFFFFFFFF, 0.1) if @hot == index
-    fill = Gfx.mix(fill, Theme.accent, 0.16) if @focus == index
-    radius = h < 32 ? 6 : 10
-    canvas.rrect(x, y, w, h, radius, fill)
-    canvas.rrect_line(x, y, w, h, radius, Theme::BORDER)
-    draw_move_label(canvas, index, x, y, w, h)
-    UI.focus_ring(canvas, x, y, w, h, radius) if @focus == index
-  end
-
-  def draw_move_label(canvas, index, x, y, w, h)
-    color = MOVE_COLORS[index]
-    if h >= 40
-      canvas.text_center(x, y + 3, w, (h / 2) + 2, MOVE_LETTERS[index], color, Gfx::TITLE)
-      canvas.text_center(x, y + (h / 2) + 1, w, (h / 2) - 3, MOVE_NAMES[index], Theme::TEXT, Gfx::SMALL)
-    elsif h >= 34 && w >= 58
-      canvas.text_center(x, y + 1, w, (h / 2) + 1, MOVE_LETTERS[index], color, Gfx::BOLD)
-      canvas.text_center(x, y + (h / 2), w, (h / 2) - 1, MOVE_NAMES[index], Theme::DIM, Gfx::SMALL)
-    else
-      font = h >= 26 ? Gfx::BOLD : Gfx::SMALL
-      canvas.text_center(x, y, w, h, MOVE_LETTERS[index], color, font)
-    end
-  end
-
-  def draw_reveal(canvas)
-    top = reveal_top
-    height_px = reveal_h
-    if tiny?
-      UI.text_fit(canvas, margin, top, reveal_text, width - (2 * margin), reveal_color, Gfx::SMALL)
-      return
-    end
-    canvas.rrect(margin, top, width - (2 * margin), height_px, compact? ? 8 : 10, Theme::FIELD)
-    canvas.rrect_line(margin, top, width - (2 * margin), height_px, compact? ? 8 : 10, Theme::BORDER)
-    font = compact? ? Gfx::UI : Gfx::BOLD
-    y = compact? ? top + 4 : top + 6
-    UI.text_fit(canvas, margin + 10, y, reveal_text, width - (2 * margin) - 20, reveal_color, font)
-    return if compact? || height_px < 42
-
-    UI.text_fit(canvas, margin + 10, top + 28, reveal_detail, width - (2 * margin) - 20, Theme::DIM, Gfx::SMALL)
-  end
-
-  def reveal_text
-    return @message unless @message.empty?
-    return match_result_text if state.phase == RpsState::MATCH_OVER
-    return last_round_text if @last_round > 0
-
-    'Choose Rock, Paper, or Scissors.'
-  end
-
-  def reveal_detail
-    return 'R / P / S play  •  N starts a new match with the same seed' unless @message.empty?
-    if state.phase == RpsState::MATCH_OVER
-      return "Final score: You #{state.wins}, AI #{state.losses}, Draws #{state.draws}"
-    end
-    return last_round_text if @last_round > 0
-
-    'Rock beats Scissors, Scissors beats Paper, Paper beats Rock.'
-  end
-
-  def last_round_text
-    "You #{RpsMove.label(@last_move)} vs AI #{RpsMove.label(@last_ai)} — #{RpsOutcome.word(@last_outcome)}"
-  end
-
-  def match_result_text
-    if state.wins > state.losses
-      "Match over — you win! (#{state.wins}-#{state.losses}-#{state.draws})"
-    elsif state.losses > state.wins
-      "Match over — AI wins (#{state.wins}-#{state.losses}-#{state.draws})"
-    else
-      "Match over — draw (#{state.wins}-#{state.losses}-#{state.draws})"
-    end
-  end
-
-  def reveal_color
-    return Theme::YELLOW unless @message.empty?
-    return Theme::GREEN if state.phase == RpsState::MATCH_OVER && state.wins > state.losses
-    return 0xFFFF6B95 if state.phase == RpsState::MATCH_OVER && state.losses > state.wins
-    return Theme::DIM if state.phase == RpsState::MATCH_OVER
-    return outcome_color if @last_round > 0
-
-    Theme::TEXT
-  end
-
-  def outcome_color
-    return Theme::GREEN if @last_outcome == RpsOutcome::WIN
-    return 0xFFFF6B95 if @last_outcome == RpsOutcome::LOSS
-
-    Theme::DIM
-  end
-
   def draw_history(canvas)
     top = history_top
     height_px = history_bottom - top
@@ -1043,16 +1299,52 @@ class RockPaperScissors < App
     scroll = @history_scroll.clamp(0, max_history_scroll)
     first = entries.size - scroll - visible
     first = 0 if first < 0
+    badge_w = history_line_h >= 15 ? 14 : 12
+    badge_h = [history_line_h - 4, 8].max
+    text_x = margin + 5 + badge_w + 4
+    room = width - margin - 14 - text_x
     row = 0
     while row < visible && first + row < entries.size
       entry = entries[first + row]
       color = entry.event['event'] == RpsEvent::REJECTED ? Theme::YELLOW : Theme::TEXT
       y = top + 4 + (row * history_line_h)
+      badge, badge_color = journal_badge(entry.event)
+      draw_journal_badge(canvas, margin + 5, y + 1, badge_w, badge_h, badge, badge_color)
       text = "#{entry.seq}  #{history_summary(entry.event)}"
-      UI.text_fit(canvas, margin + 8, y, text, width - (2 * margin) - 22, color, Gfx::SMALL)
+      UI.text_fit(canvas, text_x, y, text, room, color, Gfx::SMALL)
       row += 1
     end
     UI.scrollbar(canvas, margin, top, width - (2 * margin), height_px, scroll, visible, entries.size)
+  end
+
+  def draw_journal_badge(canvas, x, y, w, h, text, color)
+    canvas.rrect(x, y, w, h, 3, Gfx.mix(Theme::FIELD, color, 0.32))
+    canvas.text_center(x, y, w, h, text, Theme::TEXT, Gfx::SMALL)
+  end
+
+  def journal_badge(event)
+    case event['event']
+    when RpsEvent::ROUND_RESOLVED then outcome_badge(event['result'])
+    when RpsEvent::MATCH_OVER then match_badge(event['wins'], event['losses'])
+    when RpsEvent::MOVE_ACCEPTED then ['>', Theme::BLUE]
+    when RpsEvent::AI_MOVED then ['<', Theme::YELLOW]
+    when RpsEvent::REJECTED then ['!', Theme::YELLOW]
+    else ['#', Theme::DIM]
+    end
+  end
+
+  def outcome_badge(result)
+    return ['W', Theme::GREEN] if result == RpsOutcome::WIN
+    return ['L', Theme::ORANGE] if result == RpsOutcome::LOSS
+
+    ['D', Theme::DIM]
+  end
+
+  def match_badge(wins, losses)
+    return ['W', Theme::GREEN] if wins > losses
+    return ['L', Theme::ORANGE] if losses > wins
+
+    ['D', Theme::DIM]
   end
 
   def history_summary(event)

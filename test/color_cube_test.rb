@@ -42,6 +42,7 @@ module Gfx
   HUGE = 5
 
   def self.mix256(from, to, weight) = (from + to + weight) & 0xFFFFFF
+  def self.alpha(color, alpha) = (color & 0xFFFFFF) | (alpha << 24)
 end
 
 module UI
@@ -100,6 +101,16 @@ class Canvas
 
   def text_w(string, _font = Gfx::UI) = string.length * 7
   def font_h(_font = Gfx::UI) = 17
+end
+
+module Port
+  @ticks = 0
+
+  def self.ticks = @ticks
+
+  def self.ticks=(value)
+    @ticks = value
+  end
 end
 
 require_relative '../apps/color_cube'
@@ -662,6 +673,32 @@ class ColorCubeAppTest < Minitest::Test
     second.key(key_event('r'))
     assert_equal 3, second.history.last.index
     assert_equal 0, first.history.last.index
+  end
+
+  def test_flash_highlight_ticks_and_cancels
+    Port.ticks = 100
+    app = ColorCube.new
+    app.key(key_event('r'))
+    assert_equal 1, app.flash_face
+    assert app.flash_animating?
+    assert_operator app.flash_strength, :>, 0
+    app.tick
+    Port.ticks = 120
+    refute app.flash_animating?
+    assert_equal 0, app.flash_strength
+    app.tick
+    assert_equal(-1, app.flash_face)
+
+    app.key(key_event('u'))
+    assert app.flash_animating?
+    app.scramble_cube
+    assert_equal(-1, app.flash_face)
+    app.key(key_event('f'))
+    app.reset_cube
+    assert_equal(-1, app.flash_face)
+    app.key(key_event('d'))
+    app.closed
+    assert_equal(-1, app.flash_face)
   end
 
   def test_layout_and_draw_fit_the_smallest_window

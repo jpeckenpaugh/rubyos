@@ -9,6 +9,94 @@ class App
 
   def initialize = nil
   def invalidate = nil
+  def width = @window ? @window.cw : 480
+  def height = @window ? @window.ch : 560
+end
+
+module Theme
+  WINDOW = 0xFF1C1D26
+  PANEL = 0xFF252733
+  FIELD = 0xFF14151C
+  BORDER = 0xFF343747
+  TEXT = 0xFFE8E9F0
+  DIM = 0xFF9095A8
+  FAINT = 0xFF5A5F73
+  YELLOW = 0xFFFFC145
+  GREEN = 0xFF3DD68C
+  BLUE = 0xFF4C9AFF
+
+  def self.accent = 0xFFE5245E
+end
+
+module Gfx
+  UI = 0
+  BOLD = 1
+  MONO = 2
+  SMALL = 3
+  TITLE = 4
+  HUGE = 5
+
+  def self.mix(from, _to, _amount) = from
+  def self.alpha(color, alpha) = (color & 0xFFFFFF) | (alpha << 24)
+end
+
+module UI
+  def self.inside?(rect, x, y)
+    x >= rect[0] && y >= rect[1] && x < rect[0] + rect[2] && y < rect[1] + rect[3]
+  end
+
+  def self.text_fit(canvas, x, y, text, _room, color, font = Gfx::UI)
+    canvas.text(x, y, text, color, font)
+  end
+
+  def self.focus_ring(canvas, x, y, w, h, radius)
+    canvas.rrect_line(x - 2, y - 2, w + 4, h + 4, radius + 2, Theme::BLUE)
+  end
+
+  def self.disabled_button(canvas, x, y, w, h, label)
+    canvas.rrect_line(x, y, w, h, 7, Theme::BORDER)
+    canvas.text_center(x, y, w, h, label, Theme::FAINT, Gfx::UI)
+  end
+end
+
+class FakeCanvas
+  attr_reader :calls
+
+  def initialize
+    @calls = []
+  end
+
+  def clear(color) = @calls << [:clear, color]
+  def fill(x, y, w, h, color) = @calls << [:fill, x, y, w, h, color]
+  def rrect(x, y, w, h, r, color) = @calls << [:rrect, x, y, w, h, r, color]
+  def rrect_line(x, y, w, h, r, color) = @calls << [:rrect_line, x, y, w, h, r, color]
+  def circle(cx, cy, r, color) = @calls << [:circle, cx, cy, r, color]
+  def line(x0, y0, x1, y1, color) = @calls << [:line, x0, y0, x1, y1, color]
+
+  def text(x, y, str, color, font = Gfx::UI, room = nil)
+    @calls << [:text, x, y, str, color, font, room]
+    x + text_w(str, font)
+  end
+
+  def text_w(str, _font) = str.length * 7
+
+  def text_center(x, y, w, h, str, color, font = Gfx::UI)
+    @calls << [:text_center, x, y, w, h, str, color, font]
+  end
+
+  def button(x, y, w, h, label, hot: false, primary: false)
+    @calls << [:button, x, y, w, h, label, hot, primary]
+  end
+end
+
+module Port
+  @ticks = 0
+
+  def self.ticks = @ticks
+
+  def self.ticks=(value)
+    @ticks = value
+  end
 end
 
 require_relative '../apps/tic_tac_toe'
@@ -419,6 +507,65 @@ class TicTacToeTest < Minitest::Test
     app.key(KeyStub.new('r', 'r'))
     assert_equal G::IN_PROGRESS, app.game.status
     assert_equal 3, app.game.rounds
+  end
+
+  def test_app_placement_animation_ticks_and_cancels
+    Port.ticks = 100
+    app = TicTacToe.new
+    app.place_at(0)
+    assert_equal 0, app.placed_cell
+    assert app.placement_animating?
+    app.tick
+    Port.ticks = 105
+    assert app.placement_animating?
+    Port.ticks = 118
+    refute app.placement_animating?
+    app.tick
+    assert_equal(-1, app.placed_cell)
+
+    Port.ticks = 200
+    app.place_at(1)
+    assert app.placement_animating?
+    app.new_match
+    assert_equal(-1, app.placed_cell)
+    refute app.placement_animating?
+
+    Port.ticks = 300
+    %w[1 4 2 5 3].each { |digit| app.key(KeyStub.new(digit, digit)) }
+    assert_equal R::X_WINS, app.game.round.status
+    assert app.placement_animating?
+    app.next_round
+    assert_equal(-1, app.placed_cell)
+    assert_equal R::O, app.game.round.turn
+    refute app.placement_animating?
+
+    Port.ticks = 400
+    app.place_at(4)
+    assert app.placement_animating?
+    app.closed
+    assert_equal(-1, app.placed_cell)
+    refute app.placement_animating?
+  end
+
+  def test_app_draws_marks_ghost_winning_line_and_compact_layout
+    Port.ticks = 100
+    app = TicTacToe.new
+    app.place_at(0)
+    app.hover(4, -1)
+    app.window = Struct.new(:cw, :ch).new(480, 560)
+    canvas = FakeCanvas.new
+    app.draw(canvas)
+    assert_includes canvas.calls.map(&:first), :line
+    assert_includes canvas.calls.map(&:first), :circle
+
+    %w[4 2 5 3].each { |digit| app.key(KeyStub.new(digit, digit)) }
+    assert_equal 5, app.game.round.ply
+    assert_equal R::X_WINS, app.game.round.status
+    app.window = Struct.new(:cw, :ch).new(200, 120)
+    compact = FakeCanvas.new
+    app.draw(compact)
+    assert_includes compact.calls.map(&:first), :line
+    assert_equal R::X_WINS, app.game.round.status
   end
 
   private
