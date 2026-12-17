@@ -184,7 +184,9 @@ module CheckersTestHelpers
   end
 
   def make_app
-    Checkers.new
+    app = Checkers.new
+    app.start_game(1)
+    app
   end
 
   def play_human(app, from, to)
@@ -936,5 +938,24 @@ class CheckersWiringTest < Minitest::Test
     assert_includes registry, "when 'Checkers' then Checkers.new"
     readme = File.read(File.expand_path('../README.md', __dir__))
     assert_includes readme, '| Lodolite Games |'
+  end
+
+  def test_app_opens_start_screen_and_both_modes_start_fresh
+    app = Checkers.new
+    assert app.start_open?
+    assert_equal Checkers::MODE_COMPUTER, app.mode
+    app.draw(CheckersRecordingCanvas.new)
+
+    app.key(KeyStub.new('2', '2'))
+    refute app.start_open?
+    assert_equal Checkers::MODE_TWO_PLAYERS, app.mode
+    assert_equal 0, app.game.move_count
+    app.key(KeyStub.new('m', 'm'))
+    assert_equal Checkers::MODE_COMPUTER, app.mode
+
+    two = Checkers.new
+    two.key(KeyStub.new('1', '1'))
+    refute two.start_open?
+    assert_equal Checkers::MODE_COMPUTER, two.mode
   end
 end

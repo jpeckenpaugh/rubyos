@@ -110,6 +110,12 @@ class TicTacToeTest < Minitest::Test
     @game = G.new(3)
   end
 
+  def started_ttt(players = 2)
+    app = TicTacToe.new
+    app.start_game(players)
+    app
+  end
+
   # ---- helpers, matching the Rust tests ----
 
   def x_round(game)
@@ -485,7 +491,7 @@ class TicTacToeTest < Minitest::Test
   # ---- app wiring ----
 
   def test_app_plays_a_match_with_keys_and_rejects_double_placement
-    app = TicTacToe.new
+    app = started_ttt
     app.key(KeyStub.new('1', '1'))
     app.key(KeyStub.new('1', '1'))
     assert_equal 1, app.game.round.ply
@@ -511,7 +517,7 @@ class TicTacToeTest < Minitest::Test
 
   def test_app_placement_animation_ticks_and_cancels
     Port.ticks = 100
-    app = TicTacToe.new
+    app = started_ttt
     app.place_at(0)
     assert_equal 0, app.placed_cell
     assert app.placement_animating?
@@ -549,7 +555,7 @@ class TicTacToeTest < Minitest::Test
 
   def test_app_draws_marks_ghost_winning_line_and_compact_layout
     Port.ticks = 100
-    app = TicTacToe.new
+    app = started_ttt
     app.place_at(0)
     app.hover(4, -1)
     app.window = Struct.new(:cw, :ch).new(480, 560)
@@ -566,6 +572,42 @@ class TicTacToeTest < Minitest::Test
     app.draw(compact)
     assert_includes compact.calls.map(&:first), :line
     assert_equal R::X_WINS, app.game.round.status
+  end
+
+  def test_app_opens_start_screen_and_computer_replies
+    app = TicTacToe.new
+    assert app.start_open?
+    app.draw(FakeCanvas.new)
+    app.key(KeyStub.new('1', '1'))
+    refute app.start_open?
+    assert_equal TicTacToe::MODE_COMPUTER, app.mode
+    assert_equal 0, app.game.round.ply
+
+    app.key(KeyStub.new('5', '5'))
+    cell = 4
+    assert_equal R::X, app.game.round.cell(cell)
+    assert_equal 2, app.game.round.ply
+    assert_equal R::X, app.game.round.turn
+
+    two = TicTacToe.new
+    two.key(KeyStub.new('2', '2'))
+    refute two.start_open?
+    assert_equal TicTacToe::MODE_TWO_PLAYERS, two.mode
+  end
+
+  def test_computer_takes_a_win_or_blocks_a_threat
+    round = R.new(R::X)
+    round.place(0)
+    round.place(3)
+    round.place(1)
+    assert_equal 2, TicTacToeCpu.select_cell(round)
+
+    win = R.new(R::O)
+    win.place(4) # O
+    win.place(0) # X
+    win.place(5) # O
+    win.place(1) # X
+    assert_equal 3, TicTacToeCpu.select_cell(win)
   end
 
   private

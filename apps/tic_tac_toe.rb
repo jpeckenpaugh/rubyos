@@ -7,6 +7,8 @@
 # The rules own the board, turn, legal moves, transitions and outcomes and do
 # not know about drawing or input. The App below only presents those states.
 
+require_relative '../lib/start_screen'
+
 # One 3x3 round. Squares are numbered row by row, 0..8.
 class TicTacToeRound
   EMPTY = 0
@@ -276,7 +278,64 @@ module TicTacToeArt
   end
 end
 
+# A small deterministic opponent for one-player Tic-Tac-Toe. It takes a win,
+# blocks an immediate loss, prefers the centre, then corners, then any square.
+module TicTacToeCpu
+  ORDER = [4, 0, 2, 6, 8, 1, 3, 5, 7].freeze
+
+  def self.select_cell(round)
+    return -1 unless round.turn == TicTacToeRound::O && !round.over?
+
+    cell = winning_cell(round, TicTacToeRound::O)
+    return cell if cell >= 0
+
+    cell = winning_cell(round, TicTacToeRound::X)
+    return cell if cell >= 0
+
+    index = 0
+    while index < ORDER.size
+      square = ORDER[index]
+      return square if round.legal?(square)
+
+      index += 1
+    end
+    -1
+  end
+
+  def self.winning_cell(round, mark)
+    index = 0
+    while index < TicTacToeRound::WIN_LINES.size
+      line = TicTacToeRound::WIN_LINES[index]
+      found = line_completion(round, line, mark)
+      return found if found >= 0
+
+      index += 1
+    end
+    -1
+  end
+
+  def self.line_completion(round, line, mark)
+    empty = -1
+    marks = 0
+    index = 0
+    while index < 3
+      value = round.cell(line[index])
+      return -1 if value != mark && value != TicTacToeRound::EMPTY
+
+      if value == TicTacToeRound::EMPTY
+        empty = line[index]
+      else
+        marks += 1
+      end
+      index += 1
+    end
+    marks == 2 && empty >= 0 ? empty : -1
+  end
+end
+
 class TicTacToe < App
+  MODE_TWO_PLAYERS = 0
+  MODE_COMPUTER = 1
   NEXT_BUTTON = 0
   NEW_BUTTON = 1
   BUTTON_LABELS = ['Next Round', 'New Match'].freeze
@@ -286,7 +345,7 @@ class TicTacToe < App
   PLACE_TICKS = 18
   GHOST_ALPHA = 74
 
-  attr_reader :game, :placed_cell
+  attr_reader :game, :placed_cell, :mode
 
   def title = 'Tic-Tac-Toe'
   def icon_glyph = 'X'
@@ -302,17 +361,31 @@ class TicTacToe < App
     @message = ''
     @placed_cell = -1
     @placed_at = 0
+    @mode = MODE_TWO_PLAYERS
+    @start = StartScreen.new(self, 'Best-of-three local match')
+  end
+
+  def start_open? = @start.open?
+
+  def start_game(players)
+    @mode = players == 2 ? MODE_TWO_PLAYERS : MODE_COMPUTER
+    new_match
+    @start.close
+    invalidate
   end
 
   # ---- actions ----
 
   def place_at(square)
+    return if @start.open? || cpu_turn?
+
     rejected = @game.place(square)
     if rejected.nil?
       @cursor = square
       @placed_cell = square
       @placed_at = Port.ticks
       @message = ''
+      maybe_cpu_move
     elsif rejected == TicTacToeRound::OCCUPIED
       @message = 'That square is already taken.'
     elsif rejected == TicTacToeGame::ROUND_OVER
@@ -326,6 +399,8 @@ class TicTacToe < App
   end
 
   def next_round
+    return if @start.open?
+
     rejected = @game.next_round
     if rejected == TicTacToeGame::ROUND_IN_PROGRESS
       @message = 'Finish this round before starting the next.'
@@ -335,6 +410,7 @@ class TicTacToe < App
       @cursor = 4
       @message = ''
       clear_animation
+      maybe_cpu_move
     end
     invalidate
   end
@@ -344,7 +420,26 @@ class TicTacToe < App
     @cursor = 4
     @message = ''
     clear_animation
+    maybe_cpu_move
     invalidate
+  end
+
+  def cpu_turn?
+    @mode == MODE_COMPUTER && !@game.over? && !@game.round.over? &&
+      @game.round.turn == TicTacToeRound::O
+  end
+
+  def maybe_cpu_move
+    return unless cpu_turn?
+
+    square = TicTacToeCpu.select_cell(@game.round)
+    return if square < 0
+    return unless @game.place(square).nil?
+
+    @cursor = square
+    @placed_cell = square
+    @placed_at = Port.ticks
+    @message = ''
   end
 
   def next_enabled? = @game.round.over? && !@game.over?
@@ -357,7 +452,7 @@ class TicTacToe < App
   end
 
   def tick
-    return if @placed_cell < 0
+    return if @start.open? || @placed_cell < 0
 
     clear_animation unless placement_animating?
     invalidate
@@ -368,6 +463,10 @@ class TicTacToe < App
   # ---- events ----
 
   def key(event)
+    if @start.open?
+      @start.key(event)
+      return
+    end
     case event.name
     when 'left' then move_cursor(-1, 0)
     when 'right' then move_cursor(1, 0)
@@ -395,6 +494,10 @@ class TicTacToe < App
   end
 
   def mouse(event)
+    if @start.open?
+      @start.mouse(event)
+      return
+    end
     if event.kind == 'leave' || (event.kind == 'move' && event.x < 0 && event.y < 0)
       clear_hover
       return
@@ -424,6 +527,8 @@ class TicTacToe < App
   end
 
   def press(cell, button)
+    return if cpu_turn?
+
     if button == NEXT_BUTTON
       next_round if next_enabled?
     elsif button == NEW_BUTTON
@@ -499,6 +604,10 @@ class TicTacToe < App
   # ---- drawing ----
 
   def draw(canvas)
+    if @start.open?
+      @start.draw(canvas)
+      return
+    end
     canvas.clear(Theme::WINDOW)
     draw_header(canvas)
     draw_board(canvas)
@@ -629,8 +738,14 @@ class TicTacToe < App
       else "Round #{@game.round_number} is drawn."
       end
     else
-      "Round #{@game.round_number} of #{@game.rounds}  •  #{mark_name(@game.round.turn)} to move"
+      "Round #{@game.round_number} of #{@game.rounds}  •  #{turn_label} to move"
     end
+  end
+
+  def turn_label
+    return mark_name(@game.round.turn) unless @mode == MODE_COMPUTER
+
+    @game.round.turn == TicTacToeRound::O ? 'O (CPU)' : 'X (You)'
   end
 
   def status_color

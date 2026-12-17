@@ -1070,7 +1070,48 @@ module ColorCubeArt
   end
 end
 
+require_relative '../lib/start_screen'
+
+module ColorCubeStart
+  include StartScreenHost
+
+  def start_game(players)
+    @mode = players == 2 ? ColorCube::MODE_TWO_PLAYERS : ColorCube::MODE_COMPUTER
+    @turn = 0
+    @winner = -1
+    reset_cube
+    @start.close
+    invalidate
+  end
+
+  def draw_header(canvas)
+    status = if @cube.solved?
+               'Solved!'
+             else
+               "Scrambled • #{@history.size} move#{'s' unless @history.size == 1}"
+             end
+    if @mode == ColorCube::MODE_TWO_PLAYERS
+      status = if @winner >= 0
+                 "Player #{@winner + 1} solved it! Press N for a rematch"
+               else
+                 "Player #{@turn + 1}'s turn  •  #{status}"
+               end
+    end
+    status = "#{status} • Last: #{@history[-1].to_singmaster}" unless @history.empty? || compact?
+    color = @cube.solved? ? Theme::GREEN : Theme::TEXT
+    if tiny? || compact?
+      UI.text_fit(canvas, margin, margin, status, width - (2 * margin), color, Gfx::SMALL)
+    else
+      canvas.text(margin, margin + 6, status, color, Gfx::TITLE)
+    end
+  end
+end
+
 class ColorCube < App
+  include ColorCubeStart
+
+  MODE_COMPUTER = 1
+  MODE_TWO_PLAYERS = 2
   TURN_CONTROLS = 18
   SCRAMBLE_CONTROL = 18
   RESET_CONTROL = 19
@@ -1106,7 +1147,7 @@ class ColorCube < App
   LABEL_DARK = 0xFF16171F
   LABEL_LIGHT = 0xFFFFFFFF
 
-  attr_reader :cube, :history, :scramble, :focus, :hot_control, :flash_face
+  attr_reader :cube, :history, :scramble, :focus, :hot_control, :flash_face, :mode, :turn, :winner
 
   def title = 'Color Cube'
   def icon_glyph = '■'
@@ -1123,17 +1164,30 @@ class ColorCube < App
     @hot_control = -1
     @flash_face = -1
     @flash_at = 0
+    @mode = MODE_COMPUTER
+    @turn = 0
+    @winner = -1
+    @start = StartScreen.new(self, 'Solve the scrambled cube')
   end
 
   # ---- actions ----
 
   def apply_move(move)
+    return if @mode == MODE_TWO_PLAYERS && @winner >= 0
+
     @cube.apply(move)
     @history << move
     @history.shift if @history.size > 64
     @focus = move.index
     @flash_face = move.face
     @flash_at = Port.ticks
+    if @mode == MODE_TWO_PLAYERS
+      if @cube.solved? && !@history.empty?
+        @winner = @turn
+      else
+        @turn = 1 - @turn
+      end
+    end
     invalidate
   end
 
@@ -1141,6 +1195,7 @@ class ColorCube < App
     @seed += 1
     @cube, @scramble = Cube.from_scramble(@seed, SCRAMBLE_TURNS)
     @history = []
+    @winner = -1
     clear_flash
     invalidate
   end
@@ -1149,6 +1204,8 @@ class ColorCube < App
     @cube = Cube.new
     @scramble = nil
     @history = []
+    @winner = -1
+    @turn = 0 if @mode == MODE_TWO_PLAYERS
     clear_flash
     invalidate
   end
@@ -1170,7 +1227,7 @@ class ColorCube < App
   end
 
   def tick
-    return if @flash_face < 0
+    return if @start.open? || @flash_face < 0
 
     clear_flash unless flash_animating?
     invalidate
@@ -1179,7 +1236,8 @@ class ColorCube < App
   def closed = clear_flash
 
   def activate_control(control)
-    return if control < 0 || control >= CONTROL_COUNT
+    return if @start.open? || control < 0 || control >= CONTROL_COUNT
+    return if @mode == MODE_TWO_PLAYERS && @winner >= 0 && control < SCRAMBLE_CONTROL
 
     @focus = control
     if control < TURN_CONTROLS
@@ -1195,6 +1253,8 @@ class ColorCube < App
 
   def key(event)
     return if event.ctrl
+
+    return if start_key?(event)
 
     name = event.name
     case name
@@ -1256,6 +1316,8 @@ class ColorCube < App
   end
 
   def mouse(event)
+    return if start_mouse?(event)
+
     if event.kind == 'leave' || (event.kind == 'move' && event.x < 0 && event.y < 0)
       clear_hover
       return
@@ -1426,27 +1488,14 @@ class ColorCube < App
   # ---- drawing ----
 
   def draw(canvas)
+    return if start_draw?(canvas)
+
     canvas.clear(Theme::WINDOW)
     draw_header(canvas)
     draw_cube(canvas)
     draw_sidebar(canvas) if sidebar?
     draw_controls(canvas)
     draw_footer(canvas) if footer_h > 0
-  end
-
-  def draw_header(canvas)
-    status = if @cube.solved?
-               'Solved!'
-             else
-               "Scrambled • #{@history.size} move#{'s' unless @history.size == 1}"
-             end
-    status = "#{status} • Last: #{@history[-1].to_singmaster}" unless @history.empty? || compact?
-    color = @cube.solved? ? Theme::GREEN : Theme::TEXT
-    if tiny? || compact?
-      UI.text_fit(canvas, margin, margin, status, width - (2 * margin), color, Gfx::SMALL)
-    else
-      canvas.text(margin, margin + 6, status, color, Gfx::TITLE)
-    end
   end
 
   def draw_cube(canvas)

@@ -1616,7 +1616,51 @@ end
 # The native RubyOS interface for Byte-Y-Mice. It owns one ByteYGame, queues
 # key actions, pumps at most MAX_STEPS_PER_FRAME actions per frame (never in
 # draw), and repaints only the cells that changed on the last tick.
+require_relative '../lib/start_screen'
+
+module ByteYStart
+  include StartScreenHost
+
+  def start_game(players)
+    @mode = players == 2 ? ByteYMice::MODE_TWO_PLAYERS : ByteYMice::MODE_COMPUTER
+    new_game
+    @start.close
+    invalidate
+  end
+
+  def draw_subtitle(canvas)
+    right = draw_power_badges(canvas)
+    line = "Byte-Y-Mice  •  Demo · seed #{format('%X', @seed)}"
+    line = "#{line}  •  P#{@turn + 1}'s turn" if @mode == ByteYMice::MODE_TWO_PLAYERS
+    line = "#{line}  •  Paused" unless @focused
+    room = [right - margin - 8, 40].max
+    color = @focused ? Theme::DIM : Theme::YELLOW
+    UI.text_fit(canvas, margin, 44, line, room, color, Gfx::SMALL)
+  end
+
+  def draw_power_badges(canvas)
+    right = width - margin
+    if @game.boots_charges > 0
+      right = ByteYHud.draw_power_badge(canvas, right, "Jump #{@game.boots_charges}", ByteYArt::BOOTS_COLOR)
+    end
+    if @game.speed_ticks > 0
+      right = ByteYHud.draw_power_badge(canvas, right, "Speed #{@game.speed_ticks}", ByteYArt::SPEED_COLOR)
+    end
+    if @game.shield_ticks > 0
+      right = ByteYHud.draw_power_badge(canvas, right, "Shield #{@game.shield_ticks}", ByteYArt::SHIELD_COLOR)
+    end
+    if @game.bite_back_ticks > 0
+      right = ByteYHud.draw_power_badge(canvas, right, "Bite #{@game.bite_back_ticks}", ByteYArt::CAT_COLOR)
+    end
+    right
+  end
+end
+
 class ByteYMice < App
+  include ByteYStart
+
+  MODE_COMPUTER = 1
+  MODE_TWO_PLAYERS = 2
   WAIT_BUTTON = 0
   NEW_BUTTON = 1
   BUTTON_LABELS = ['Wait', 'New Game'].freeze
@@ -1629,7 +1673,7 @@ class ByteYMice < App
   FX_TICKS = 24
   LAND_TICKS = 18
 
-  attr_reader :game, :seed
+  attr_reader :game, :seed, :mode, :turn
 
   def title = 'Byte-Y-Mice'
   def icon_glyph = 'Y'
@@ -1659,12 +1703,16 @@ class ByteYMice < App
     @land_pos = -1
     @land_start = 0
     @land_shown = false
+    @mode = MODE_COMPUTER
+    @turn = 0
+    @start = StartScreen.new(self, 'Maze-chase arcade game')
   end
 
   # ---- actions ----
 
   def new_game(seed = ByteYGame::DEFAULT_SEED)
     @seed = seed
+    @turn = 0
     @game = ByteYGame.from_level(ByteYGame::DEMO_LEVEL, seed)
     @queue.clear
     @jump_armed = false
@@ -1689,9 +1737,13 @@ class ByteYMice < App
   def closed = reset_animations
 
   def queue_action(action)
-    return if @game.over? || @queue.size >= MAX_QUEUE
+    return if @start.open? || @game.over? || @queue.size >= MAX_QUEUE
 
     @queue << action
+    if @mode == MODE_TWO_PLAYERS
+      @turn = 1 - @turn
+      header_changed
+    end
     invalidate
   end
 
@@ -1784,6 +1836,8 @@ class ByteYMice < App
 
   # The engine advances from tick in bounded slices, never from draw.
   def tick
+    return if @start.open?
+
     focused = RubyOS.wm.focused == window
     if focused != @focused
       @focused = focused
@@ -1864,6 +1918,8 @@ class ByteYMice < App
   end
 
   def key(event)
+    return if start_key?(event)
+
     name = event.name
     case name
     when 'tab'
@@ -1931,6 +1987,8 @@ class ByteYMice < App
   end
 
   def mouse(event)
+    return if start_mouse?(event)
+
     if event.kind == 'leave' || (event.kind == 'move' && event.x < 0 && event.y < 0)
       clear_hover
       return
@@ -2025,6 +2083,8 @@ class ByteYMice < App
   # ---- drawing ----
 
   def draw(canvas)
+    return if start_draw?(canvas)
+
     @draw_now = Port.ticks
     @draw_phase = (@draw_now / ANIM_TICKS) & 7
     if @redraw_all
@@ -2085,32 +2145,6 @@ class ByteYMice < App
     count
   end
 
-  def draw_subtitle(canvas)
-    right = draw_power_badges(canvas)
-    line = "Byte-Y-Mice  •  Demo · seed #{format('%X', @seed)}"
-    line = "#{line}  •  Paused" unless @focused
-    room = [right - margin - 8, 40].max
-    color = @focused ? Theme::DIM : Theme::YELLOW
-    UI.text_fit(canvas, margin, 44, line, room, color, Gfx::SMALL)
-  end
-
-  def draw_power_badges(canvas)
-    right = width - margin
-    if @game.boots_charges > 0
-      right = ByteYHud.draw_power_badge(canvas, right, "Jump #{@game.boots_charges}", ByteYArt::BOOTS_COLOR)
-    end
-    if @game.speed_ticks > 0
-      right = ByteYHud.draw_power_badge(canvas, right, "Speed #{@game.speed_ticks}", ByteYArt::SPEED_COLOR)
-    end
-    if @game.shield_ticks > 0
-      right = ByteYHud.draw_power_badge(canvas, right, "Shield #{@game.shield_ticks}", ByteYArt::SHIELD_COLOR)
-    end
-    if @game.bite_back_ticks > 0
-      right = ByteYHud.draw_power_badge(canvas, right, "Bite #{@game.bite_back_ticks}", ByteYArt::CAT_COLOR)
-    end
-    right
-  end
-
   def draw_buttons(canvas)
     BUTTON_LABELS.each_with_index do |label, index|
       x, y, w, h = button_rect(index)
@@ -2138,6 +2172,12 @@ class ByteYMice < App
 
   def status_text
     return 'Paused — window not focused. Click to continue.' unless @focused
+    return status_body if @mode != MODE_TWO_PLAYERS
+
+    "Player #{@turn + 1}  •  #{status_body}"
+  end
+
+  def status_body
     return "Level cleared in #{@game.tick_count} ticks! N starts a new game." if @game.status == ByteYGame::WON
     return 'Game over. N or New Game starts again.' if @game.status == ByteYGame::GAME_OVER
     return 'Jump: choose a direction (arrows/WASD), Esc cancels.' if @jump_armed

@@ -187,8 +187,9 @@ module TheseusTestSupport
 
   def cell(row, col) = TheseusCell.new(row, col)
 
-  def new_app
+  def new_app(players = 1)
     app = Theseus.new
+    app.start_game(players)
     app.instance_variable_set(:@message, '')
     app
   end
@@ -1245,5 +1246,25 @@ class TheseusAboutTest < Minitest::Test
   ensure
     TheseusAboutImages.instance_variable_set(:@shannon, saved_shannon)
     TheseusAboutImages.instance_variable_set(:@mouse, saved_mouse)
+  end
+
+  def test_app_opens_start_screen_and_two_player_turns_alternate
+    app = Theseus.new
+    assert app.start_open?
+    app.draw(FakeCanvas.new)
+    app.key(key('2', '2'))
+    refute app.start_open?
+    assert_equal Theseus::MODE_TWO_PLAYERS, app.mode
+    assert_equal 0, app.turn
+    app.key(key('space'))
+    assert_equal 1, app.turn
+    app.key(key('space'))
+    assert_equal 0, app.turn
+
+    one = Theseus.new
+    one.key(key('1', '1'))
+    refute one.start_open?
+    assert_equal Theseus::MODE_COMPUTER, one.mode
+    assert_equal 0, one.instance_variable_get(:@steps)
   end
 end

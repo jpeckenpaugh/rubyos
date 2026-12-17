@@ -106,6 +106,12 @@ class RockPaperScissorsTest < Minitest::Test
     @authority = RpsAuthority.new
   end
 
+  def started_rps(players = 1)
+    app = RockPaperScissors.new
+    app.start_game(players)
+    app
+  end
+
   def key(name, char = name)
     KeyStub.new(name, char, false, false, false)
   end
@@ -439,7 +445,7 @@ class RockPaperScissorsTest < Minitest::Test
   # ---- app wiring ----
 
   def test_app_keys_focus_and_new_match
-    app = RockPaperScissors.new
+    app = started_rps
     assert_equal S::PLAYING, app.state.phase
     assert_equal [1, 5, 42], [app.state.round, app.state.rounds, app.state.seed]
     assert_equal 1, app.journal.len
@@ -460,7 +466,7 @@ class RockPaperScissorsTest < Minitest::Test
   end
 
   def test_app_match_over_rejection_and_restart
-    app = RockPaperScissors.new
+    app = started_rps
     %w[r p s r p].each { |name| app.key(key(name)) }
     assert_equal S::MATCH_OVER, app.state.phase
     assert_equal 17, app.journal.len
@@ -477,8 +483,8 @@ class RockPaperScissorsTest < Minitest::Test
   end
 
   def test_app_windows_are_independent_and_draw_does_not_mutate
-    first = RockPaperScissors.new
-    second = RockPaperScissors.new
+    first = started_rps
+    second = started_rps
     first.key(key('p'))
     assert_equal 2, first.state.round
     assert_equal 1, second.state.round
@@ -503,7 +509,7 @@ class RockPaperScissorsTest < Minitest::Test
 
   def test_app_reveal_animation_ticks_and_cancels
     Port.ticks = 100
-    app = RockPaperScissors.new
+    app = started_rps
     app.key(key('r'))
     assert app.reveal_animating?
     app.tick
@@ -531,7 +537,7 @@ class RockPaperScissorsTest < Minitest::Test
 
   def test_app_draws_icons_badges_and_animation_at_all_sizes
     Port.ticks = 100
-    app = RockPaperScissors.new
+    app = started_rps
     app.key(key('r'))
     app.key(key('p'))
     [[540, 500], [360, 320], [200, 120]].each do |w, h|
@@ -540,5 +546,32 @@ class RockPaperScissorsTest < Minitest::Test
       app.draw(canvas)
       assert_includes canvas.calls.map(&:first), :text_center
     end
+  end
+
+  def test_app_opens_start_screen_and_two_player_match_resolves
+    app = RockPaperScissors.new
+    assert app.start_open?
+    app.draw(FakeCanvas.new)
+    app.key(key('2', '2'))
+    refute app.start_open?
+    assert_equal RockPaperScissors::MODE_TWO_PLAYERS, app.mode
+    assert_equal 1, app.state.round
+
+    app.key(key('r'))
+    assert_equal 1, app.state.round
+    assert_equal 0, app.state.wins
+    assert_equal 0, app.state.losses
+    assert_includes app.instance_variable_get(:@message), 'Player 2'
+
+    app.key(key('p'))
+    assert_equal 2, app.state.round
+    assert_equal [0, 1, 0], [app.state.wins, app.state.losses, app.state.draws]
+    assert_equal RpsOutcome::LOSS, app.instance_variable_get(:@last_outcome)
+
+    one = RockPaperScissors.new
+    one.key(key('1', '1'))
+    refute one.start_open?
+    assert_equal RockPaperScissors::MODE_COMPUTER, one.mode
+    assert_equal RpsState::PLAYING, one.state.phase
   end
 end

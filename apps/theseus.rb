@@ -24,6 +24,7 @@
 # status, and do not know about drawing, input or the OS clock.
 
 require_relative '../lib/clipboard'
+require_relative '../lib/start_screen'
 require_relative 'theseus_about_images'
 
 # Constants and small direction helpers shared by the rule classes.
@@ -977,6 +978,10 @@ module TheseusPainting
   include TheseusUi
 
   def draw(canvas)
+    if @start.open?
+      @start.draw(canvas)
+      return
+    end
     canvas.clear(Theme::WINDOW)
     draw_header(canvas)
     draw_board(canvas)
@@ -1016,6 +1021,17 @@ module TheseusPainting
   end
 
   def status_text
+    if @mode == Theseus::MODE_TWO_PLAYERS && @winner >= 0
+      return "Player #{@winner + 1} wins! Press Reset to play again."
+    end
+
+    text = base_status_text
+    return text unless @mode == Theseus::MODE_TWO_PLAYERS
+
+    "Player #{@turn + 1}'s turn  •  #{text}"
+  end
+
+  def base_status_text
     return @message unless @message.empty?
     return "Solved in #{@steps} steps! Press Trace to retrace." if @solved
 
@@ -1568,6 +1584,8 @@ class TheseusAboutPanel
 end
 
 class Theseus < App
+  MODE_COMPUTER = 1
+  MODE_TWO_PLAYERS = 2
   include TheseusRules
   include TheseusUi
   include TheseusGeometry
@@ -1575,7 +1593,7 @@ class Theseus < App
   include TheseusPainting
 
   attr_reader :machine, :start_cell, :goal_cell, :edit_mode, :cursor, :running, :retracing, :solved,
-              :hot_mode, :hot_action, :hot_cell, :hot_wall, :hot_about, :about
+              :hot_mode, :hot_action, :hot_cell, :hot_wall, :hot_about, :about, :mode, :turn, :winner
 
   def title = 'Theseus'
   def icon_glyph = '◆'
@@ -1611,6 +1629,20 @@ class Theseus < App
     @about = TheseusAboutPanel.new(self)
     @about_resume = false
     @hot_about = false
+    @mode = MODE_COMPUTER
+    @turn = 0
+    @winner = -1
+    @start = StartScreen.new(self, 'Guide the mouse through the maze')
+  end
+
+  def start_open? = @start.open?
+
+  def start_game(players)
+    @mode = players == 2 ? MODE_TWO_PLAYERS : MODE_COMPUTER
+    reset_all
+    @message = ''
+    @start.close
+    invalidate
   end
 
   # ---- about overlay ----
@@ -1725,6 +1757,7 @@ class Theseus < App
   def start_retrace
     stop_animation
     cancel_motion
+    @winner = -1
     @machine.start_goal_run(@start_cell)
     @retracing = true
     @running = true
@@ -1743,6 +1776,8 @@ class Theseus < App
   def reset_all
     stop_animation
     cancel_motion
+    @winner = -1
+    @turn = 0
     @machine.reset_memory(EAST)
     @machine.start_explore(@start_cell)
     @solved = false
@@ -1782,6 +1817,7 @@ class Theseus < App
       @motion.start(result.from.index, result.to.index, Port.ticks)
     end
     if result.reached_goal
+      @winner = @turn if @mode == MODE_TWO_PLAYERS
       was_retracing = @retracing
       stop_animation
       @solved = true
@@ -1797,6 +1833,7 @@ class Theseus < App
       @retracing = false
       @message = 'Goal run timed out after 25 entries; back to exploring.'
     end
+    @turn = 1 - @turn if @mode == MODE_TWO_PLAYERS && @winner < 0
   end
 
   def stop_animation
@@ -1886,6 +1923,8 @@ class Theseus < App
   end
 
   def tick
+    return if @start.open?
+
     now = Port.ticks
     update_focus(now)
     return unless @focused
@@ -1921,6 +1960,10 @@ class Theseus < App
   end
 
   def key(event)
+    if @start.open?
+      @start.key(event)
+      return
+    end
     if @about.open?
       about_key(event)
       return
@@ -1967,6 +2010,10 @@ class Theseus < App
   end
 
   def mouse(event)
+    if @start.open?
+      @start.mouse(event)
+      return
+    end
     if @about.open?
       about_mouse(event)
       return

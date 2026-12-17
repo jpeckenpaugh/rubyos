@@ -25,6 +25,8 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 #
+require_relative '../lib/start_screen'
+
 # The rules keep the 32 playable-square indices and know nothing about drawing,
 # input or the clock. The App below converts indices to 8x8 coordinates at the
 # UI boundary. The opponent uses the reference Easy preset (2-ply alpha-beta
@@ -787,6 +789,10 @@ module CheckersVisuals
   # ---- drawing ----
 
   def draw(canvas)
+    if @start.open?
+      @start.draw(canvas)
+      return
+    end
     canvas.clear(Theme::WINDOW)
     draw_header(canvas)
     draw_board(canvas)
@@ -1169,6 +1175,16 @@ class Checkers < App
     @anim_progress = 0.0
     @last_tick = -1
     @pulse = 0
+    @start = StartScreen.new(self, 'Choose a mode to begin')
+  end
+
+  def start_open? = @start.open?
+
+  def start_game(players)
+    @mode = players == 2 ? MODE_TWO_PLAYERS : MODE_COMPUTER
+    new_game
+    @start.close
+    invalidate
   end
 
   def searching? = @searching
@@ -1176,7 +1192,7 @@ class Checkers < App
   def computer_mode? = @mode == MODE_COMPUTER
 
   def human_turn?
-    return false if over?
+    return false if @start.open? || over?
     return true unless computer_mode?
 
     @game.turn == HUMAN_PLAYER
@@ -1425,7 +1441,7 @@ class Checkers < App
   end
 
   def tick
-    return if @closed
+    return if @closed || @start.open?
 
     now = Port.ticks
     return if now == @last_tick
@@ -1460,6 +1476,10 @@ class Checkers < App
   end
 
   def key(event)
+    if @start.open?
+      @start.key(event)
+      return
+    end
     case event.name
     when 'left' then move_cursor(0, -2)
     when 'right' then move_cursor(0, 2)
@@ -1492,6 +1512,10 @@ class Checkers < App
   end
 
   def mouse(event)
+    if @start.open?
+      @start.mouse(event)
+      return
+    end
     if event.kind == 'leave' || (event.kind == 'move' && event.x < 0 && event.y < 0)
       clear_hover
       return

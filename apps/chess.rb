@@ -25,6 +25,8 @@
 # search. They know nothing about drawing, input or the clock. The App below
 # only presents them, and runs one bounded search step per tick.
 
+require_relative '../lib/start_screen'
+
 # One chess move. Promotions carry a piece type; castling and en passant are
 # flagged just as in the Rust reference.
 class ChessMove
@@ -1028,7 +1030,20 @@ end
 
 # The RubyOS window: board presentation, mouse and keyboard selection, the
 # promotion chooser, mode switching and a non-blocking computer turn.
+module ChessStart
+  include StartScreenHost
+
+  def start_game(players)
+    @mode = players == 2 ? Chess::MODE_TWO_PLAYERS : Chess::MODE_COMPUTER
+    new_game
+    @start.close
+    invalidate
+  end
+end
+
 class Chess < App
+  include ChessStart
+
   MODE_TWO_PLAYERS = 0
   MODE_COMPUTER = 1
 
@@ -1078,6 +1093,7 @@ class Chess < App
     @animation = nil
     @pulse_slot = -1
     @painter = ChessPainter.new(self)
+    @start = StartScreen.new(self, 'Choose a mode to begin')
   end
 
   # ---- actions ----
@@ -1116,7 +1132,7 @@ class Chess < App
   def promotion_open? = !@promo_moves.nil?
 
   def human_can_act?
-    return false if @closed || terminal?
+    return false if @closed || @start.open? || terminal?
     return false unless human_turn?
     return false unless @ai.nil?
 
@@ -1307,7 +1323,7 @@ class Chess < App
   # ---- events ----
 
   def tick
-    return if @closed
+    return if @closed || @start.open?
 
     advance_ai
     advance_animation
@@ -1373,6 +1389,8 @@ class Chess < App
 
   def key(event)
     return if @closed
+
+    return if start_key?(event)
 
     if @promo_moves
       promotion_key(event)
@@ -1449,6 +1467,8 @@ class Chess < App
   end
 
   def mouse(event)
+    return if start_mouse?(event)
+
     if event.kind == 'leave' || (event.kind == 'move' && event.x < 0 && event.y < 0)
       clear_hover
       return
@@ -1614,6 +1634,8 @@ class Chess < App
   # ---- drawing ----
 
   def draw(canvas)
+    return if start_draw?(canvas)
+
     @painter.draw(canvas)
   end
 end

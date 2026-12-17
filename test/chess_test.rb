@@ -65,7 +65,7 @@ module ChessVisualTests
   end
 
   def test_app_move_animation_and_last_move_lifecycle
-    app = Chess.new
+    app = started_chess
     Port.ticks = 50
     app.click_square(12)
     app.click_square(20)
@@ -86,7 +86,7 @@ module ChessVisualTests
   end
 
   def test_app_animation_metadata_for_capture_castling_and_promotion
-    app = Chess.new
+    app = started_chess
     capture_state = make_state({ 4 => white(S::PIECE_KING), 60 => black(S::PIECE_KING),
                                  12 => white(S::PIECE_PAWN), 21 => black(S::PIECE_PAWN) })
     app.instance_variable_set(:@state, capture_state)
@@ -125,7 +125,7 @@ module ChessVisualTests
   end
 
   def test_app_animation_cancels_on_new_game_mode_switch_and_close
-    app = Chess.new
+    app = started_chess
     app.click_square(12)
     app.click_square(20)
     refute_nil app.animation
@@ -139,7 +139,7 @@ module ChessVisualTests
     app.toggle_mode
     assert_nil app.animation
 
-    closing = Chess.new
+    closing = started_chess
     closing.click_square(12)
     closing.click_square(20)
     refute_nil closing.animation
@@ -148,7 +148,7 @@ module ChessVisualTests
   end
 
   def test_app_computer_move_starts_animation
-    app = Chess.new
+    app = started_chess
     app.click_square(12)
     app.click_square(28)
     app.toggle_mode
@@ -239,6 +239,12 @@ class ChessTest < Minitest::Test
 
   def setup
     Port.ticks = 0
+  end
+
+  def started_chess(players = 2)
+    app = Chess.new
+    app.start_game(players)
+    app
   end
 
   def white(type) = S::COLOR_WHITE | type
@@ -590,7 +596,7 @@ class ChessTest < Minitest::Test
   # ---- app wiring ----
 
   def test_app_keyboard_move_mode_new_game_and_button_focus
-    app = Chess.new
+    app = started_chess
     assert_equal Chess::MODE_TWO_PLAYERS, app.mode
     assert_equal 20, app.state.legal_moves.size
     assert_equal 12, app.cursor
@@ -622,7 +628,7 @@ class ChessTest < Minitest::Test
   def test_app_promotion_chooser_and_escape
     pieces = { 4 => white(S::PIECE_KING), 60 => black(S::PIECE_KING),
                48 => white(S::PIECE_PAWN) }
-    app = Chess.new
+    app = started_chess
     app.instance_variable_set(:@state, make_state(pieces))
     app.refresh_legal_moves
     app.click_square(48)
@@ -657,7 +663,7 @@ class ChessTest < Minitest::Test
   end
 
   def test_app_computer_turn_is_incremental_blocks_human_and_matches_search
-    app = Chess.new
+    app = started_chess
     app.click_square(12)
     app.click_square(28)
     expected_state = app.state.copy
@@ -686,7 +692,7 @@ class ChessTest < Minitest::Test
   end
 
   def test_app_cancels_pending_computer_work_on_new_game_and_close
-    app = Chess.new
+    app = started_chess
     app.click_square(12)
     app.click_square(28)
     app.toggle_mode
@@ -710,7 +716,7 @@ class ChessTest < Minitest::Test
   end
 
   def test_app_toggling_back_to_two_players_cancels_search
-    app = Chess.new
+    app = started_chess
     app.click_square(12)
     app.click_square(28)
     app.toggle_mode
@@ -727,7 +733,7 @@ class ChessTest < Minitest::Test
   end
 
   def test_app_hover_clears_and_minimum_geometry_fits
-    app = Chess.new
+    app = started_chess
     app.window = WindowStub.new(200, 120)
     assert app.compact?
     assert_operator app.cell_size, :>=, 1
@@ -745,5 +751,23 @@ class ChessTest < Minitest::Test
     assert_equal 12, app.instance_variable_get(:@hot_cell)
     app.mouse(MouseStub.new('leave', 0, 0))
     assert_equal(-1, app.instance_variable_get(:@hot_cell))
+  end
+
+  def test_app_opens_start_screen_and_both_modes_start_fresh
+    app = Chess.new
+    assert app.start_open?
+    assert_equal Chess::MODE_TWO_PLAYERS, app.mode
+
+    app.key(move_key('1', '1'))
+    refute app.start_open?
+    assert_equal Chess::MODE_COMPUTER, app.mode
+    assert_equal S::COLOR_WHITE, app.state.turn
+    assert_equal 20, app.state.legal_moves.size
+
+    two = Chess.new
+    rect = two.instance_variable_get(:@start).button_rect(1)
+    two.mouse(MouseStub.new('down', rect[0] + (rect[2] / 2), rect[1] + (rect[3] / 2)))
+    refute two.start_open?
+    assert_equal Chess::MODE_TWO_PLAYERS, two.mode
   end
 end

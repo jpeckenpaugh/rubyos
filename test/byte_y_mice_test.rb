@@ -586,6 +586,7 @@ class ByteYAppTest < Minitest::Test
   # The app calls RubyOS.wm.focused in tick; keep the stub local to the test.
   def app_with_window(width = 620, height = 560)
     app = ByteYMice.new
+    app.start_game(1)
     win = FakeWindow.new(width, height)
     app.window = win
     app
@@ -822,5 +823,29 @@ class ByteYAppTest < Minitest::Test
     refute app.flash_active?(Port.ticks)
     app.draw(canvas)
     assert_empty app.instance_variable_get(:@dirty_cells)
+  end
+
+  def test_app_opens_start_screen_and_two_player_input_alternates
+    app = ByteYMice.new
+    win = FakeWindow.new
+    app.window = win
+    RubyOS.wm.focused = win
+    assert app.start_open?
+    app.draw(FakeCanvas.new)
+
+    app.key(KeyStub.new('2', '2'))
+    refute app.start_open?
+    assert_equal ByteYMice::MODE_TWO_PLAYERS, app.mode
+    assert_equal 0, app.turn
+    app.key(KeyStub.new('right', '', false))
+    assert_equal 1, app.turn
+    app.key(KeyStub.new('.', '.', false))
+    assert_equal 0, app.turn
+
+    one = ByteYMice.new
+    one.window = FakeWindow.new
+    one.key(KeyStub.new('1', '1'))
+    refute one.start_open?
+    assert_equal ByteYMice::MODE_COMPUTER, one.mode
   end
 end

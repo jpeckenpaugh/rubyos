@@ -585,13 +585,19 @@ class ColorCubeAppTest < Minitest::Test
     app.mouse(MouseStub.new('down', x + (w / 2), y + (h / 2), 1))
   end
 
+  def started_cube(players = 1)
+    app = ColorCube.new
+    app.start_game(players)
+    app
+  end
+
   def test_face_palette_matches_the_colour_discriminants
     assert_equal [0xFFF4F4F4, 0xFFF2D024, 0xFF1FA84F, 0xFF1E5BC6, 0xFFD62828, 0xFFFF8A1F],
                  ColorCube::FACE_COLORS
   end
 
   def test_app_keyboard_turns_scramble_and_reset
-    app = ColorCube.new
+    app = started_cube
     assert app.cube.solved?
     app.key(key_event('u'))
     expected = Cube.new
@@ -626,7 +632,7 @@ class ColorCubeAppTest < Minitest::Test
   end
 
   def test_app_focus_navigation
-    app = ColorCube.new
+    app = started_cube
     app.key(key_event('right'))
     assert_equal 3, app.focus
     app.key(key_event('enter'))
@@ -642,7 +648,7 @@ class ColorCubeAppTest < Minitest::Test
   end
 
   def test_app_click_turn_scramble_and_reset_controls
-    app = ColorCube.new
+    app = started_cube
     click(app, 6)
     assert_equal 6, app.history.last.index
     assert_equal 6, app.focus
@@ -655,7 +661,7 @@ class ColorCubeAppTest < Minitest::Test
   end
 
   def test_app_hover_clears_and_windows_are_independent
-    app = ColorCube.new
+    app = started_cube
     rect = app.control_rect(0)
     app.mouse(MouseStub.new('move', rect[0] + 2, rect[1] + 2, 0))
     assert_equal 0, app.hot_control
@@ -665,8 +671,8 @@ class ColorCubeAppTest < Minitest::Test
     app.mouse(MouseStub.new('leave', 0, 0, 0))
     assert_equal(-1, app.hot_control)
 
-    first = ColorCube.new
-    second = ColorCube.new
+    first = started_cube
+    second = started_cube
     first.key(key_event('u'))
     assert second.cube.solved?
     assert_empty second.history
@@ -677,7 +683,7 @@ class ColorCubeAppTest < Minitest::Test
 
   def test_flash_highlight_ticks_and_cancels
     Port.ticks = 100
-    app = ColorCube.new
+    app = started_cube
     app.key(key_event('r'))
     assert_equal 1, app.flash_face
     assert app.flash_animating?
@@ -703,7 +709,7 @@ class ColorCubeAppTest < Minitest::Test
 
   def test_layout_and_draw_fit_the_smallest_window
     [[640, 560], [360, 300], [260, 200], [200, 120]].each do |w, h|
-      app = ColorCube.new
+      app = started_cube
       app.window = WindowStub.new(w, h, false)
       assert_operator app.cube_cell, :>=, 2
       assert_operator app.net_left, :>=, 0
@@ -724,5 +730,25 @@ class ColorCubeAppTest < Minitest::Test
       app.draw(canvas)
       assert_operator canvas.calls, :<, 450
     end
+  end
+
+  def test_app_opens_start_screen_and_two_player_turns_alternate
+    app = ColorCube.new
+    assert app.start_open?
+    app.draw(Canvas.new)
+    app.key(key_event('2', '2'))
+    refute app.start_open?
+    assert_equal ColorCube::MODE_TWO_PLAYERS, app.mode
+    assert_equal 0, app.turn
+
+    app.key(key_event('u'))
+    assert_equal 1, app.turn
+    app.key(key_event('r'))
+    assert_equal 0, app.turn
+
+    one = ColorCube.new
+    one.key(key_event('1', '1'))
+    refute one.start_open?
+    assert_equal ColorCube::MODE_COMPUTER, one.mode
   end
 end
