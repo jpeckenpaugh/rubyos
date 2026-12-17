@@ -36,6 +36,7 @@ mouse pointer. Double-click an icon or use the start menu.
 | Theseus | Claude Shannon's maze-solving mouse: edit the 5×5 maze, step or run the relay-memory explorer, and trace the learned route |
 | Rock Paper Scissors | A game: a deterministic five-round match against a seeded opponent ported from ldlt-umpire: click or press `R`, `P`, `S`, or `N` for a new match |
 | Ruby Run | A game: a string of rubies that grows with every gem it picks up and must not run into itself or the wall |
+| Byte-Y-Mice | A game: a tick-driven maze-chase engine; eat the crumbs and cheese while cats, dogs, squirrels, snakes, hawks and owls roam, using shield, speed and jumpy-boots power-ups. Arrow/WASD move, Space/J jump, . wait, N new game |
 | Tic-Tac-Toe | A local two-player, best-of-three match ported from ldlt-ttt: click or use arrow keys and Enter; `N` starts the next round, `R` a new match |
 | Weather | The weather of a place, fetched from wttr.in over RubyOS's own network card driver and TCP/IP stack, with pictures drawn in Ruby ([docs/NETWORK.md](docs/NETWORK.md)) |
 | Wire | A packet inspector: every Ethernet frame the network stack sends or receives, live, with the time, the direction, the protocol and a line in words (“Who has 10.0.2.2? Tell 10.0.2.15”); a click shows the decoded headers, whether each checksum is right, and the bytes. Filters by protocol, port, address and direction ([docs/NETWORK.md](docs/NETWORK.md#watching-the-packets)) |
