@@ -1618,30 +1618,55 @@ class Chess < App
   end
 end
 
-# Simple vector-style pieces drawn with Canvas primitives. Each piece is a
-# silhouette of circles, rounded rectangles and triangles: a pass in the
-# outline color, enlarged by a couple of pixels, is covered by the fill pass.
+# Vector-style pieces drawn with Canvas primitives. Each piece uses its own
+# normalized box: an enlarged outline pass is covered by the fill pass, then
+# translucent shading bands, highlights and ink details add depth. Pawns sit
+# in a smaller box than the major pieces.
 module ChessPieces
   WHITE_FILL = 0xFFF8F1E5
   WHITE_INK = 0xFF2B2118
+  WHITE_SHADE = 0xFF9A7E5B
+  WHITE_LIGHT = 0xFFFFFFFF
   BLACK_FILL = 0xFF29221F
   BLACK_INK = 0xFFF8F1E5
+  BLACK_SHADE = 0xFF000000
+  BLACK_LIGHT = 0xFFC9BDB4
+  TINY_SIZE = 10
+  DETAIL_SIZE = 18
 
   def self.draw(canvas, piece, x, y, size, alpha = 255)
     kind = ChessState.piece_type(piece)
     white = ChessState.white_piece?(piece)
     fill = tint(white ? WHITE_FILL : BLACK_FILL, alpha)
     ink = tint(white ? WHITE_INK : BLACK_INK, alpha)
-    return draw_tiny(canvas, x, y, size, fill, ink) if size < 10
+    return draw_tiny(canvas, x, y, size, fill, ink) if size < TINY_SIZE
 
-    edge = edge_for(size)
-    draw_shapes(canvas, kind, x, y, size, ink, edge)
-    draw_shapes(canvas, kind, x, y, size, fill, 0)
-    draw_details(canvas, kind, x, y, size, ink)
+    box = layout(kind, x, y, size)
+    draw_shapes(canvas, kind, box, ink, edge_for(box[2]))
+    draw_shapes(canvas, kind, box, fill, 0)
+    return if box[2] < DETAIL_SIZE
+
+    draw_shading(canvas, kind, box, white, alpha)
+    draw_details(canvas, kind, box, ink)
   end
 
   def self.tint(color, alpha)
     alpha >= 255 ? color : Gfx.alpha(color, alpha)
+  end
+
+  def self.veil(color, strength, alpha)
+    amount = (strength * alpha) / 255
+    amount >= 255 ? color : Gfx.alpha(color, amount)
+  end
+
+  def self.shade(white, alpha, strength = 100)
+    weight = white ? strength : (strength + 60)
+    veil(white ? WHITE_SHADE : BLACK_SHADE, weight, alpha)
+  end
+
+  def self.light(white, alpha, strength = 140)
+    weight = white ? strength : (strength - 50)
+    veil(white ? WHITE_LIGHT : BLACK_LIGHT, weight, alpha)
   end
 
   def self.edge_for(size)
@@ -1658,6 +1683,23 @@ module ChessPieces
     radius = 1 if radius < 1
     canvas.circle(cx, cy, radius, ink)
     canvas.circle(cx, cy, radius - 1 < 1 ? 1 : radius - 1, fill)
+  end
+
+  # The square box [x, y, side] a piece of kind occupies inside a cell.
+  def self.layout(kind, x, y, size)
+    side = [(size * piece_scale(kind)) / 100, 1].max
+    inset = (size - side) / 2
+    [x + inset, y + inset, side]
+  end
+
+  def self.piece_scale(kind)
+    case kind
+    when ChessState::PIECE_PAWN then 72
+    when ChessState::PIECE_KNIGHT then 94
+    when ChessState::PIECE_BISHOP, ChessState::PIECE_ROOK then 92
+    when ChessState::PIECE_QUEEN then 98
+    else 100
+    end
   end
 
   def self.pt(origin, size, pct) = origin + ((size * pct) / 100)
@@ -1680,127 +1722,238 @@ module ChessPieces
     0
   end
 
-  def self.draw_shapes(canvas, kind, x, y, size, color, grow)
+  # Normalized shape helpers: coordinates are percentages of the piece box.
+  def self.rr(canvas, box, x0, y0, x1, y1, radius, color, grow)
+    bx = box[0]
+    by = box[1]
+    bs = box[2]
+    canvas.rrect(pt(bx, bs, x0) - grow, pt(by, bs, y0) - grow,
+                 dim(bs, x1 - x0) + (2 * grow), dim(bs, y1 - y0) + (2 * grow),
+                 dim(bs, radius), color)
+  end
+
+  def self.ci(canvas, box, cx, cy, radius, color, grow)
+    bs = box[2]
+    canvas.circle(pt(box[0], bs, cx), pt(box[1], bs, cy), dim(bs, radius) + grow, color)
+  end
+
+  def self.tr(canvas, box, x0, y0, x1, y1, x2, y2, color, grow)
+    bs = box[2]
+    triangle(canvas, pt(box[0], bs, x0), pt(box[1], bs, y0),
+             pt(box[0], bs, x1), pt(box[1], bs, y1),
+             pt(box[0], bs, x2), pt(box[1], bs, y2), color, grow)
+  end
+
+  def self.ln(canvas, box, x0, y0, x1, y1, color)
+    bs = box[2]
+    canvas.line(pt(box[0], bs, x0), pt(box[1], bs, y0),
+                pt(box[0], bs, x1), pt(box[1], bs, y1), color)
+  end
+
+  def self.draw_shapes(canvas, kind, box, color, grow)
     case kind
-    when ChessState::PIECE_PAWN then pawn_shapes(canvas, x, y, size, color, grow)
-    when ChessState::PIECE_KNIGHT then knight_shapes(canvas, x, y, size, color, grow)
-    when ChessState::PIECE_BISHOP then bishop_shapes(canvas, x, y, size, color, grow)
-    when ChessState::PIECE_ROOK then rook_shapes(canvas, x, y, size, color, grow)
-    when ChessState::PIECE_QUEEN then queen_shapes(canvas, x, y, size, color, grow)
-    when ChessState::PIECE_KING then king_shapes(canvas, x, y, size, color, grow)
+    when ChessState::PIECE_PAWN then pawn_shapes(canvas, box, color, grow)
+    when ChessState::PIECE_KNIGHT then knight_shapes(canvas, box, color, grow)
+    when ChessState::PIECE_BISHOP then bishop_shapes(canvas, box, color, grow)
+    when ChessState::PIECE_ROOK then rook_shapes(canvas, box, color, grow)
+    when ChessState::PIECE_QUEEN then queen_shapes(canvas, box, color, grow)
+    when ChessState::PIECE_KING then king_shapes(canvas, box, color, grow)
     end
   end
 
-  def self.pawn_shapes(canvas, x, y, size, color, grow)
-    cx = pt(x, size, 50)
-    canvas.circle(cx, pt(y, size, 31), dim(size, 16) + grow, color)
-    triangle(canvas, cx, pt(y, size, 40), pt(x, size, 32), pt(y, size, 84),
-             pt(x, size, 68), pt(y, size, 84), color, grow)
-    canvas.rrect(pt(x, size, 26) - grow, pt(y, size, 82) - grow, dim(size, 48) + (2 * grow),
-                 dim(size, 14) + (2 * grow), dim(size, 6), color)
+  def self.pawn_shapes(canvas, box, color, grow)
+    ci(canvas, box, 50, 25, 14, color, grow)
+    rr(canvas, box, 37, 37, 63, 45, 4, color, grow)
+    rr(canvas, box, 44, 41, 56, 64, 6, color, grow)
+    tr(canvas, box, 50, 47, 29, 84, 71, 84, color, grow)
+    rr(canvas, box, 31, 77, 69, 86, 3, color, grow)
+    rr(canvas, box, 24, 84, 76, 95, 5, color, grow)
   end
 
-  def self.knight_shapes(canvas, x, y, size, color, grow)
-    canvas.rrect(pt(x, size, 22) - grow, pt(y, size, 82) - grow, dim(size, 56) + (2 * grow),
-                 dim(size, 14) + (2 * grow), dim(size, 4), color)
-    triangle(canvas, pt(x, size, 42), pt(y, size, 86), pt(x, size, 72), pt(y, size, 86),
-             pt(x, size, 64), pt(y, size, 38), color, grow)
-    triangle(canvas, pt(x, size, 64), pt(y, size, 52), pt(x, size, 46), pt(y, size, 30),
-             pt(x, size, 24), pt(y, size, 56), color, grow)
-    triangle(canvas, pt(x, size, 44), pt(y, size, 58), pt(x, size, 60), pt(y, size, 84),
-             pt(x, size, 70), pt(y, size, 50), color, grow)
-    triangle(canvas, pt(x, size, 44), pt(y, size, 36), pt(x, size, 54), pt(y, size, 14),
-             pt(x, size, 62), pt(y, size, 34), color, grow)
+  def self.knight_shapes(canvas, box, color, grow)
+    rr(canvas, box, 20, 84, 80, 95, 5, color, grow)
+    rr(canvas, box, 27, 77, 73, 86, 3, color, grow)
+    rr(canvas, box, 39, 40, 69, 83, 8, color, grow)
+    tr(canvas, box, 46, 16, 20, 50, 40, 62, color, grow)
+    ci(canvas, box, 21, 51, 6, color, grow)
+    ci(canvas, box, 47, 31, 15, color, grow)
+    ci(canvas, box, 38, 55, 8, color, grow)
+    tr(canvas, box, 41, 24, 47, 5, 56, 25, color, grow)
+    tr(canvas, box, 56, 22, 73, 44, 71, 82, color, grow)
   end
 
-  def self.bishop_shapes(canvas, x, y, size, color, grow)
-    cx = pt(x, size, 50)
-    canvas.rrect(pt(x, size, 22) - grow, pt(y, size, 82) - grow, dim(size, 56) + (2 * grow),
-                 dim(size, 14) + (2 * grow), dim(size, 4), color)
-    triangle(canvas, cx, pt(y, size, 46), pt(x, size, 30), pt(y, size, 85),
-             pt(x, size, 70), pt(y, size, 85), color, grow)
-    canvas.circle(cx, pt(y, size, 41), dim(size, 15) + grow, color)
-    triangle(canvas, cx, pt(y, size, 24), pt(x, size, 39), pt(y, size, 46),
-             pt(x, size, 61), pt(y, size, 46), color, grow)
-    canvas.circle(cx, pt(y, size, 16), dim(size, 5) + grow, color)
+  def self.bishop_shapes(canvas, box, color, grow)
+    rr(canvas, box, 22, 84, 78, 95, 5, color, grow)
+    rr(canvas, box, 30, 77, 70, 86, 3, color, grow)
+    tr(canvas, box, 50, 48, 30, 84, 70, 84, color, grow)
+    rr(canvas, box, 42, 48, 58, 74, 7, color, grow)
+    rr(canvas, box, 34, 45, 66, 54, 4, color, grow)
+    ci(canvas, box, 50, 31, 14, color, grow)
+    tr(canvas, box, 50, 13, 37, 36, 63, 36, color, grow)
+    ci(canvas, box, 50, 10, 3, color, grow)
   end
 
-  def self.rook_shapes(canvas, x, y, size, color, grow)
-    canvas.rrect(pt(x, size, 22) - grow, pt(y, size, 82) - grow, dim(size, 56) + (2 * grow),
-                 dim(size, 14) + (2 * grow), dim(size, 4), color)
-    canvas.rrect(pt(x, size, 31) - grow, pt(y, size, 38) - grow, dim(size, 38) + (2 * grow),
-                 dim(size, 46) + (2 * grow), dim(size, 4), color)
-    canvas.rrect(pt(x, size, 24) - grow, pt(y, size, 27) - grow, dim(size, 52) + (2 * grow),
-                 dim(size, 14) + (2 * grow), dim(size, 3), color)
-    rook_merlons(canvas, x, y, size, color, grow)
+  def self.rook_shapes(canvas, box, color, grow)
+    rr(canvas, box, 22, 84, 78, 95, 5, color, grow)
+    rr(canvas, box, 29, 77, 71, 86, 3, color, grow)
+    rr(canvas, box, 30, 41, 70, 84, 5, color, grow)
+    rr(canvas, box, 27, 39, 73, 47, 4, color, grow)
+    rr(canvas, box, 25, 27, 75, 39, 3, color, grow)
+    rr(canvas, box, 25, 12, 37, 31, 2, color, grow)
+    rr(canvas, box, 44, 12, 56, 31, 2, color, grow)
+    rr(canvas, box, 63, 12, 75, 31, 2, color, grow)
   end
 
-  def self.rook_merlons(canvas, x, y, size, color, grow)
-    width = dim(size, 12) + (2 * grow)
-    height = dim(size, 18) + (2 * grow)
-    top = pt(y, size, 15) - grow
-    canvas.rrect(pt(x, size, 24) - grow, top, width, height, dim(size, 2), color)
-    canvas.rrect(pt(x, size, 44) - grow, top, width, height, dim(size, 2), color)
-    canvas.rrect(pt(x, size, 64) - grow, top, width, height, dim(size, 2), color)
+  def self.queen_shapes(canvas, box, color, grow)
+    rr(canvas, box, 20, 84, 80, 95, 6, color, grow)
+    rr(canvas, box, 27, 77, 73, 86, 3, color, grow)
+    tr(canvas, box, 50, 46, 25, 84, 75, 84, color, grow)
+    rr(canvas, box, 43, 46, 57, 64, 8, color, grow)
+    rr(canvas, box, 31, 48, 69, 57, 4, color, grow)
+    rr(canvas, box, 29, 34, 71, 50, 5, color, grow)
+    tr(canvas, box, 32, 40, 18, 25, 42, 38, color, grow)
+    tr(canvas, box, 41, 39, 35, 19, 50, 37, color, grow)
+    tr(canvas, box, 47, 37, 50, 12, 54, 37, color, grow)
+    tr(canvas, box, 50, 37, 65, 19, 59, 39, color, grow)
+    tr(canvas, box, 58, 38, 82, 25, 69, 40, color, grow)
+    ci(canvas, box, 18, 24, 4, color, grow)
+    ci(canvas, box, 35, 18, 4, color, grow)
+    ci(canvas, box, 50, 11, 4, color, grow)
+    ci(canvas, box, 65, 18, 4, color, grow)
+    ci(canvas, box, 82, 24, 4, color, grow)
   end
 
-  def self.queen_shapes(canvas, x, y, size, color, grow)
-    cx = pt(x, size, 50)
-    canvas.rrect(pt(x, size, 22) - grow, pt(y, size, 82) - grow, dim(size, 56) + (2 * grow),
-                 dim(size, 14) + (2 * grow), dim(size, 4), color)
-    triangle(canvas, cx, pt(y, size, 40), pt(x, size, 27), pt(y, size, 84),
-             pt(x, size, 73), pt(y, size, 84), color, grow)
-    canvas.rrect(pt(x, size, 29) - grow, pt(y, size, 42) - grow, dim(size, 42) + (2 * grow),
-                 dim(size, 16) + (2 * grow), dim(size, 4), color)
-    queen_spikes(canvas, x, y, size, color, grow)
-    queen_balls(canvas, x, y, size, color, grow)
+  def self.king_shapes(canvas, box, color, grow)
+    rr(canvas, box, 20, 84, 80, 95, 6, color, grow)
+    rr(canvas, box, 27, 77, 73, 86, 3, color, grow)
+    tr(canvas, box, 50, 45, 25, 84, 75, 84, color, grow)
+    rr(canvas, box, 43, 45, 57, 64, 8, color, grow)
+    rr(canvas, box, 31, 48, 69, 57, 4, color, grow)
+    rr(canvas, box, 31, 35, 69, 50, 5, color, grow)
+    rr(canvas, box, 46, 8, 54, 37, 2, color, grow)
+    rr(canvas, box, 35, 16, 65, 24, 2, color, grow)
   end
 
-  def self.queen_spikes(canvas, x, y, size, color, grow)
-    cx = pt(x, size, 50)
-    triangle(canvas, pt(x, size, 30), pt(y, size, 46), pt(x, size, 20), pt(y, size, 24),
-             pt(x, size, 39), pt(y, size, 40), color, grow)
-    triangle(canvas, pt(x, size, 38), pt(y, size, 43), pt(x, size, 38), pt(y, size, 21),
-             pt(x, size, 47), pt(y, size, 41), color, grow)
-    triangle(canvas, pt(x, size, 46), pt(y, size, 41), cx, pt(y, size, 13),
-             pt(x, size, 54), pt(y, size, 41), color, grow)
-    triangle(canvas, pt(x, size, 53), pt(y, size, 41), pt(x, size, 62), pt(y, size, 21),
-             pt(x, size, 62), pt(y, size, 43), color, grow)
-    triangle(canvas, pt(x, size, 61), pt(y, size, 40), pt(x, size, 80), pt(y, size, 24),
-             pt(x, size, 70), pt(y, size, 46), color, grow)
+  def self.draw_shading(canvas, kind, box, white, alpha)
+    case kind
+    when ChessState::PIECE_PAWN then pawn_shading(canvas, box, white, alpha)
+    when ChessState::PIECE_KNIGHT then knight_shading(canvas, box, white, alpha)
+    when ChessState::PIECE_BISHOP then bishop_shading(canvas, box, white, alpha)
+    when ChessState::PIECE_ROOK then rook_shading(canvas, box, white, alpha)
+    when ChessState::PIECE_QUEEN then queen_shading(canvas, box, white, alpha)
+    when ChessState::PIECE_KING then king_shading(canvas, box, white, alpha)
+    end
   end
 
-  def self.queen_balls(canvas, x, y, size, color, grow)
-    radius = dim(size, 4) + grow
-    canvas.circle(pt(x, size, 20), pt(y, size, 23), radius, color)
-    canvas.circle(pt(x, size, 38), pt(y, size, 20), radius, color)
-    canvas.circle(pt(x, size, 50), pt(y, size, 12), radius, color)
-    canvas.circle(pt(x, size, 62), pt(y, size, 20), radius, color)
-    canvas.circle(pt(x, size, 80), pt(y, size, 23), radius, color)
+  def self.shade_base(canvas, box, white, alpha, x0, x1, sx0, sx1)
+    l = light(white, alpha, 120)
+    s = shade(white, alpha, 90)
+    rr(canvas, box, x0 + 2, 85, x1 - 2, 88, 2, l, 0)
+    rr(canvas, box, x0 + 2, 91, x1 - 2, 93, 2, s, 0)
+    rr(canvas, box, sx0 + 2, 78, sx1 - 2, 81, 1, l, 0)
+    rr(canvas, box, sx0 + 2, 83, sx1 - 2, 85, 1, s, 0)
   end
 
-  def self.king_shapes(canvas, x, y, size, color, grow)
-    cx = pt(x, size, 50)
-    canvas.rrect(pt(x, size, 22) - grow, pt(y, size, 82) - grow, dim(size, 56) + (2 * grow),
-                 dim(size, 14) + (2 * grow), dim(size, 4), color)
-    triangle(canvas, cx, pt(y, size, 42), pt(x, size, 27), pt(y, size, 84),
-             pt(x, size, 73), pt(y, size, 84), color, grow)
-    canvas.rrect(pt(x, size, 32) - grow, pt(y, size, 38) - grow, dim(size, 36) + (2 * grow),
-                 dim(size, 18) + (2 * grow), dim(size, 5), color)
-    canvas.rrect(pt(x, size, 46) - grow, pt(y, size, 8) - grow, dim(size, 8) + (2 * grow),
-                 dim(size, 30) + (2 * grow), dim(size, 2), color)
-    canvas.rrect(pt(x, size, 36) - grow, pt(y, size, 15) - grow, dim(size, 28) + (2 * grow),
-                 dim(size, 8) + (2 * grow), dim(size, 2), color)
+  def self.pawn_shading(canvas, box, white, alpha)
+    s = shade(white, alpha)
+    l = light(white, alpha)
+    tr(canvas, box, 50, 49, 67, 82, 55, 82, s, 0)
+    tr(canvas, box, 49, 53, 34, 82, 44, 82, l, 0)
+    rr(canvas, box, 45, 44, 50, 62, 2, l, 0)
+    rr(canvas, box, 52, 44, 55, 63, 1, s, 0)
+    ci(canvas, box, 45, 20, 4, l, 0)
+    ci(canvas, box, 56, 30, 5, s, 0)
+    rr(canvas, box, 39, 38, 61, 40, 1, l, 0)
+    shade_base(canvas, box, white, alpha, 24, 76, 31, 69)
   end
 
-  def self.draw_details(canvas, kind, x, y, size, ink)
-    return if size < 20
+  def self.knight_shading(canvas, box, white, alpha)
+    s = shade(white, alpha)
+    l = light(white, alpha)
+    rr(canvas, box, 57, 48, 67, 80, 5, s, 0)
+    rr(canvas, box, 42, 54, 47, 78, 2, l, 0)
+    ci(canvas, box, 43, 26, 5, l, 0)
+    ci(canvas, box, 20, 49, 2, l, 0)
+    tr(canvas, box, 58, 28, 67, 44, 63, 46, l, 0)
+    shade_base(canvas, box, white, alpha, 20, 80, 27, 73)
+  end
 
+  def self.bishop_shading(canvas, box, white, alpha)
+    s = shade(white, alpha)
+    l = light(white, alpha)
+    tr(canvas, box, 50, 50, 67, 82, 55, 82, s, 0)
+    tr(canvas, box, 49, 54, 35, 82, 45, 82, l, 0)
+    rr(canvas, box, 44, 50, 48, 70, 2, l, 0)
+    rr(canvas, box, 53, 50, 56, 70, 1, s, 0)
+    ci(canvas, box, 45, 25, 4, l, 0)
+    ci(canvas, box, 56, 35, 5, s, 0)
+    tr(canvas, box, 49, 19, 43, 34, 47, 34, l, 0)
+    tr(canvas, box, 52, 20, 58, 34, 54, 34, s, 0)
+    rr(canvas, box, 36, 46, 64, 48, 1, l, 0)
+    rr(canvas, box, 36, 51, 64, 53, 1, s, 0)
+    shade_base(canvas, box, white, alpha, 22, 78, 30, 70)
+  end
+
+  def self.rook_shading(canvas, box, white, alpha)
+    s = shade(white, alpha)
+    l = light(white, alpha)
+    rr(canvas, box, 32, 44, 39, 82, 3, l, 0)
+    rr(canvas, box, 61, 44, 68, 82, 3, s, 0)
+    rr(canvas, box, 29, 40, 71, 42, 1, l, 0)
+    rr(canvas, box, 29, 45, 71, 46, 1, s, 0)
+    rr(canvas, box, 27, 28, 73, 31, 2, l, 0)
+    rr(canvas, box, 27, 36, 73, 38, 1, s, 0)
+    rr(canvas, box, 26, 13, 36, 16, 1, l, 0)
+    rr(canvas, box, 45, 13, 55, 16, 1, l, 0)
+    rr(canvas, box, 64, 13, 74, 16, 1, l, 0)
+    shade_base(canvas, box, white, alpha, 22, 78, 29, 71)
+  end
+
+  def self.queen_shading(canvas, box, white, alpha)
+    s = shade(white, alpha)
+    l = light(white, alpha)
+    tr(canvas, box, 50, 48, 71, 82, 55, 82, s, 0)
+    tr(canvas, box, 49, 52, 31, 82, 44, 82, l, 0)
+    rr(canvas, box, 44, 48, 48, 62, 2, l, 0)
+    rr(canvas, box, 53, 48, 56, 62, 1, s, 0)
+    rr(canvas, box, 33, 49, 67, 51, 1, l, 0)
+    rr(canvas, box, 33, 54, 67, 56, 1, s, 0)
+    rr(canvas, box, 31, 35, 69, 38, 2, l, 0)
+    rr(canvas, box, 31, 46, 69, 48, 2, s, 0)
+    tr(canvas, box, 50, 18, 48, 35, 51, 35, l, 0)
+    ci(canvas, box, 17, 23, 1, l, 0)
+    ci(canvas, box, 34, 17, 1, l, 0)
+    ci(canvas, box, 49, 10, 1, l, 0)
+    ci(canvas, box, 64, 17, 1, l, 0)
+    ci(canvas, box, 81, 23, 1, l, 0)
+    shade_base(canvas, box, white, alpha, 20, 80, 27, 73)
+  end
+
+  def self.king_shading(canvas, box, white, alpha)
+    s = shade(white, alpha)
+    l = light(white, alpha)
+    tr(canvas, box, 50, 47, 71, 82, 55, 82, s, 0)
+    tr(canvas, box, 49, 51, 31, 82, 44, 82, l, 0)
+    rr(canvas, box, 44, 47, 48, 62, 2, l, 0)
+    rr(canvas, box, 53, 47, 56, 62, 1, s, 0)
+    rr(canvas, box, 33, 49, 67, 51, 1, l, 0)
+    rr(canvas, box, 33, 54, 67, 56, 1, s, 0)
+    rr(canvas, box, 33, 36, 67, 39, 2, l, 0)
+    rr(canvas, box, 33, 46, 67, 48, 2, s, 0)
+    rr(canvas, box, 47, 11, 49, 34, 1, l, 0)
+    rr(canvas, box, 51, 12, 53, 34, 1, s, 0)
+    rr(canvas, box, 37, 17, 63, 19, 1, l, 0)
+    rr(canvas, box, 37, 21, 63, 23, 1, s, 0)
+    shade_base(canvas, box, white, alpha, 20, 80, 27, 73)
+  end
+
+  def self.draw_details(canvas, kind, box, ink)
     case kind
     when ChessState::PIECE_KNIGHT
-      canvas.circle(pt(x, size, 45), pt(y, size, 46), dim(size, 3), ink)
+      ci(canvas, box, 40, 34, 2, ink, 0)
+      ln(canvas, box, 25, 52, 30, 54, ink)
     when ChessState::PIECE_BISHOP
-      canvas.line(pt(x, size, 44), pt(y, size, 34), pt(x, size, 56), pt(y, size, 48), ink)
+      ln(canvas, box, 43, 27, 57, 41, ink)
     end
   end
 end
