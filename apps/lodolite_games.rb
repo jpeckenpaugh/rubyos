@@ -5,7 +5,10 @@
 # The Info panel of the Lodolite Games launcher: its data, geometry, drawing
 # and small pointer/scroll state. LodoliteGames routes input to it.
 class LodoliteInfoPanel
-  UPSTREAM_URL = 'https://github.com/jpeckenpaugh/ldlt-games'.freeze
+  LINK_LABELS = ['Lodolite website', 'GitHub profile', 'Crates.io packages'].freeze
+  LINK_URLS = ['https://lodolite.net/',
+               'https://github.com/jpeckenpaugh/',
+               'https://crates.io/users/jpeckenpaugh'].freeze
   PACKAGE_NAMES = %w[ldlt-chess ldlt-checkers ldlt-color-cube ldlt-theseus
                      ldlt-umpire ldlt-ttt ldlt-bym].freeze
   DESCRIPTION = 'Lodolite Games is a launcher for seven deterministic game engines ' \
@@ -15,6 +18,10 @@ class LodoliteInfoPanel
                      'are MIT licensed. ldlt-color-cube and ldlt-theseus are ' \
                      'dual-licensed MIT OR Apache-2.0; these Ruby ports use the MIT ' \
                      'terms. See each crate’s LICENSE for the full notices.'.freeze
+  LINK_INTRO = 'Explore Lodolite and its packages:'.freeze
+  LINK_NOTE = 'In the browser, links open in a new tab; elsewhere the link is copied to the clipboard.'.freeze
+  KEY_NOTE = 'Tab or ← → choose a link • Enter/Space or 1–3 opens • ↑↓ PgUp PgDn scroll • C copies links'.freeze
+  ATTRIBUTION_HEADING = 'Crates & licenses'.freeze
 
   INFO_BUTTON_W = 54
   INFO_BUTTON_H = 22
@@ -33,7 +40,7 @@ class LodoliteInfoPanel
   PANEL_LINE_H = 16
   COMPACT_LINE_H = 11
 
-  attr_reader :scroll
+  attr_reader :scroll, :focus, :status, :link_rects
 
   def initialize(app)
     @app = app
@@ -43,13 +50,28 @@ class LodoliteInfoPanel
     @copy_hot = false
     @copy_down = false
     @copied = false
+    @focus = 0
+    @hot_link = -1
+    @status = ''
+    @link_rects = empty_link_rects
     @scroll = 0
     @max_scroll = 0
+  end
+
+  def empty_link_rects
+    rects = []
+    index = 0
+    while index < LINK_LABELS.size
+      rects << [0, 0, 0, 0]
+      index += 1
+    end
+    rects
   end
 
   def open? = @open
   def hot? = @hot
   def copy_hot? = @copy_hot
+  def link_hot? = @hot_link
   def pressed? = @down
   def copy_pressed? = @copy_down
   def copied? = @copied
@@ -58,6 +80,10 @@ class LodoliteInfoPanel
     @open = true
     @scroll = 0
     @copied = false
+    @focus = 0
+    @hot_link = -1
+    @status = ''
+    @link_rects = empty_link_rects
     @copy_hot = false
     @copy_down = false
     @app.invalidate
@@ -69,6 +95,10 @@ class LodoliteInfoPanel
     @down = false
     @copy_hot = false
     @copy_down = false
+    @focus = 0
+    @hot_link = -1
+    @status = ''
+    @link_rects = empty_link_rects
     @scroll = 0
     @app.invalidate
   end
@@ -83,21 +113,78 @@ class LodoliteInfoPanel
     copy_links
   end
 
+  def press_link(index)
+    activate_link(index)
+  end
+
+  def activate_link(index)
+    return if index < 0 || index >= LINK_URLS.size
+
+    @focus = index
+    @status = open_external_link(LINK_URLS[index]).to_s
+    @copied = false
+    @app.invalidate
+  end
+
+  def open_external_link(url)
+    if defined?(RubyOS)
+      RubyOS.open_url(url)
+    else
+      Clipboard.text = url
+      "Link copied: #{url}"
+    end
+  end
+
   def press_panel?(x, y)
     if copy_button_at?(x, y)
       press_copy
       return false
     end
+    link = link_at(x, y)
+    if link >= 0
+      press_link(link)
+      return false
+    end
     !UI.inside?(panel_rect, x, y)
   end
 
+  def link_at(x, y)
+    return -1 unless @open
+    return -1 if y < body_top || y >= body_top + body_h
+
+    index = 0
+    while index < @link_rects.size
+      return index if UI.inside?(@link_rects[index], x, y)
+
+      index += 1
+    end
+    -1
+  end
+
+  def move_link_focus(step)
+    @focus = (@focus + step) % LINK_LABELS.size
+    @app.invalidate
+  end
+
+  def scroll_unit = @app.compact? ? 24 : 28
+  def scroll_page = [body_h, scroll_unit].max
+
   def handle_key(event)
     case event.name
-    when 'c', 'enter', 'space' then copy_links
-    when 'up' then scroll_by(-1)
-    when 'down' then scroll_by(1)
+    when 'tab' then move_link_focus(event.shift ? -1 : 1)
+    when 'left' then move_link_focus(-1)
+    when 'right' then move_link_focus(1)
+    when 'c' then copy_links
+    when 'up' then scroll_by(-scroll_unit)
+    when 'down' then scroll_by(scroll_unit)
+    when 'pgdn', 'pagedown' then scroll_by(scroll_page)
+    when 'pgup', 'pageup' then scroll_by(-scroll_page)
     when 'home' then scroll_top
     when 'end' then scroll_bottom
+    when 'enter', 'space' then activate_link(@focus)
+    when '1' then activate_link(0)
+    when '2' then activate_link(1)
+    when '3' then activate_link(2)
     end
     nil
   end
@@ -121,12 +208,15 @@ class LodoliteInfoPanel
   def leave
     update_info_hot(false)
     update_copy_hot(false)
+    update_link_hot(-1)
     clear_pressed
   end
 
   def update_pointer_hot(x, y)
     update_info_hot(info_button_at?(x, y))
-    update_copy_hot(@open ? copy_button_at?(x, y) : false)
+    copying = @open ? copy_button_at?(x, y) : false
+    update_copy_hot(copying)
+    update_link_hot(@open && !copying ? link_at(x, y) : -1)
   end
 
   def clear_copied
@@ -147,6 +237,13 @@ class LodoliteInfoPanel
     return if hot == @copy_hot
 
     @copy_hot = hot
+    @app.invalidate
+  end
+
+  def update_link_hot(hot)
+    return if hot == @hot_link
+
+    @hot_link = hot
     @app.invalidate
   end
 
@@ -201,19 +298,22 @@ class LodoliteInfoPanel
     [copy_rect[1] - 8 - body_top, 1].max
   end
 
-  def visible_rows
-    [body_h / panel_line_h, 1].max
-  end
-
   def body_w
     panel_rect[2] - (2 * panel_pad) - 10
   end
+
+  def line_h = @app.compact? ? 13 : 15
+  def heading_h = @app.compact? ? 14 : 18
+  def flow_gap = @app.compact? ? 6 : 10
+  def link_row_h = @app.compact? ? 22 : 30
 
   # ---- attribution ----
 
   def info_lines
     [DESCRIPTION,
-     "Upstream project: #{UPSTREAM_URL}",
+     "Website: #{LINK_URLS[0]}",
+     "GitHub: #{LINK_URLS[1]}",
+     "Crates.io: #{LINK_URLS[2]}",
      "Crates.io packages: #{PACKAGE_NAMES.join(', ')}",
      ATTRIBUTION_NOTE]
   end
@@ -222,18 +322,10 @@ class LodoliteInfoPanel
     info_lines.join("\n\n")
   end
 
-  def panel_rows(canvas, room)
-    rows = []
-    info_lines.each_with_index do |line, index|
-      rows << '' if index > 0
-      UI.wrap_to(canvas, line, room, Gfx::SMALL).each { |row| rows << row }
-    end
-    rows
-  end
-
   def copy_links
     Clipboard.text = attribution_text
     @copied = true
+    @status = ''
     @app.invalidate
   end
 
@@ -261,40 +353,143 @@ class LodoliteInfoPanel
   def draw_body(canvas)
     x = panel_rect[0]
     w = panel_rect[2]
-    lines = panel_rows(canvas, body_w)
-    visible = visible_rows
-    @max_scroll = [lines.size - visible, 0].max
-    @scroll = @scroll.clamp(0, @max_scroll)
-    top = body_top
     inner = w - (2 * panel_pad)
-    canvas.clip(x + panel_pad, top - 2, inner, body_h + 4)
-    row = 0
-    while row < visible
-      index = @scroll + row
-      break if index >= lines.size
-
-      line = lines[index]
-      canvas.text(x + panel_pad, top + (row * panel_line_h), line, panel_line_color(line), Gfx::SMALL)
-      row += 1
-    end
+    left = x + panel_pad
+    top = body_top
+    content_h = flow_content(canvas, left, top, body_w, false)
+    @max_scroll = [content_h - body_h, 0].max
+    @scroll = @scroll.clamp(0, @max_scroll)
+    @link_rects = empty_link_rects
+    canvas.clip(left, top - 2, inner, body_h + 4)
+    flow_content(canvas, left, top - @scroll, body_w, true)
     canvas.noclip
-    UI.scrollbar(canvas, x + panel_pad, top, inner, body_h, @scroll, visible, lines.size)
+    UI.scrollbar(canvas, left, top, inner, body_h, @scroll, body_h, [content_h, 1].max)
   end
 
-  def panel_line_color(line)
-    label = line.start_with?('Upstream project:') || line.start_with?('Crates.io packages:') ||
-            line.start_with?('Attribution:')
-    label ? Theme::TEXT : Theme::DIM
+  # Draws (or just measures, when draw is false) the scrollable body and
+  # returns its full height in pixels.
+  def flow_content(canvas, left, y, room, draw)
+    top = y
+    y = flow_paragraph(canvas, left, y, room, DESCRIPTION, Theme::DIM, draw)
+    y += flow_gap
+    y = flow_heading(canvas, left, y, room, 'Links', draw)
+    y = flow_paragraph(canvas, left, y, room, LINK_INTRO, Theme::TEXT, draw)
+    y = flow_links(canvas, left, y, room, draw)
+    y = flow_paragraph(canvas, left, y, room, LINK_NOTE, Theme::FAINT, draw)
+    y = flow_paragraph(canvas, left, y, room, KEY_NOTE, Theme::FAINT, draw)
+    y += flow_gap
+    y = flow_heading(canvas, left, y, room, ATTRIBUTION_HEADING, draw)
+    y = flow_paragraph(canvas, left, y, room,
+                       "Crates.io packages: #{PACKAGE_NAMES.join(', ')}", Theme::DIM, draw)
+    y = flow_paragraph(canvas, left, y, room, ATTRIBUTION_NOTE, Theme::DIM, draw)
+    y - top
+  end
+
+  def flow_heading(canvas, left, y, room, text, draw)
+    font = @app.compact? ? Gfx::SMALL : Gfx::BOLD
+    lines = wrap_lines(canvas, text, room, font)
+    draw_lines(canvas, left, y, lines, heading_h, Theme::TEXT, font) if draw
+    y + (lines.size * heading_h) + 1
+  end
+
+  def flow_paragraph(canvas, left, y, room, text, color, draw)
+    lines = wrap_lines(canvas, text, room, Gfx::SMALL)
+    draw_lines(canvas, left, y, lines, line_h, color, Gfx::SMALL) if draw
+    y + (lines.size * line_h)
+  end
+
+  def draw_lines(canvas, left, top, lines, step, color, font)
+    index = 0
+    while index < lines.size
+      canvas.text(left, top + (index * step), lines[index], color, font)
+      index += 1
+    end
+  end
+
+  def flow_links(canvas, left, y, room, draw)
+    row_h = link_row_h
+    index = 0
+    while index < LINK_LABELS.size
+      if draw
+        @link_rects[index] = [left, y, room, row_h]
+        draw_link_row(canvas, left, y, room, row_h, index)
+      end
+      y += row_h + 3
+      y = flow_paragraph(canvas, left + 2, y, room - 4, LINK_URLS[index], Theme::FAINT, draw)
+      y += flow_gap + 2
+      index += 1
+    end
+    y
+  end
+
+  def draw_link_row(canvas, x, y, w, h, index)
+    radius = @app.compact? ? 6 : 8
+    focused = @focus == index
+    hot = @hot_link == index
+    fill = Theme::FIELD
+    fill = Gfx.mix(fill, 0xFFFFFFFF, 0.10) if hot
+    fill = Gfx.mix(fill, Theme.accent, 0.16) if focused && !hot
+    canvas.rrect(x, y, w, h, radius, fill)
+    border = if focused
+               Theme.accent
+             elsif hot
+               Gfx.mix(Theme::BORDER, Theme::TEXT, 0.35)
+             else
+               Theme::BORDER
+             end
+    canvas.rrect_line(x, y, w, h, radius, border)
+    UI.focus_ring(canvas, x, y, w, h, radius) if focused
+    font = @app.compact? ? Gfx::SMALL : Gfx::BOLD
+    label = "#{index + 1}  #{LINK_LABELS[index]}  ↗"
+    ty = y + ((h - (@app.compact? ? 13 : 17)) / 2)
+    UI.text_fit(canvas, x + (@app.compact? ? 8 : 12), ty, label, w - 24, Theme::TEXT, font)
+  end
+
+  # UI.wrap_to breaks at spaces only; this also splits a long URL so nothing
+  # is ever wider than room.
+  def wrap_lines(canvas, text, room, font)
+    wrapped = UI.wrap_to(canvas, text, room, font)
+    lines = []
+    index = 0
+    while index < wrapped.size
+      row = wrapped[index]
+      if canvas.text_w(row, font) <= room
+        lines << row
+      else
+        split_long_row(canvas, row, room, font, lines)
+      end
+      index += 1
+    end
+    lines
+  end
+
+  def split_long_row(canvas, row, room, font, lines)
+    rest = row
+    while rest.length > 1 && canvas.text_w(rest, font) > room
+      cut = 1
+      cut += 1 while cut < rest.length && canvas.text_w(rest[0, cut + 1], font) <= room
+      lines << rest[0, cut]
+      rest = rest[cut, rest.length - cut]
+    end
+    lines << rest unless rest.empty?
   end
 
   def draw_controls(canvas)
     bx, by, _bw, bh = copy_rect
     left = panel_rect[0] + panel_pad
     room = bx - left - 8
-    status = @copied ? 'Copied links' : 'C copies links'
-    color = @copied ? Theme::GREEN : Theme::FAINT
+    status = controls_status
+    active = @copied || !@status.empty?
+    color = active ? Theme::GREEN : Theme::FAINT
     UI.text_fit(canvas, left, by + ((bh - 12) / 2), status, room, color, Gfx::SMALL) if room > 12
     draw_button(canvas, copy_rect, 'Copy links', @copy_hot, @copy_down, true)
+  end
+
+  def controls_status
+    return 'Copied links' if @copied
+    return @status unless @status.empty?
+
+    '1–3 open links • C copies links'
   end
 
   def draw_button(canvas, rect, label, hot, down, focused)
@@ -317,7 +512,8 @@ class LodoliteGames < App
                  '3×3×3 cube turns and scrambles', 'Shannon’s maze-solving mouse',
                  'Deterministic seeded match', 'Best-of-three local match',
                  'Tick-driven maze chase'].freeze
-  UPSTREAM_URL = LodoliteInfoPanel::UPSTREAM_URL
+  LINK_LABELS = LodoliteInfoPanel::LINK_LABELS
+  LINK_URLS = LodoliteInfoPanel::LINK_URLS
   PACKAGE_NAMES = LodoliteInfoPanel::PACKAGE_NAMES
 
   MARGIN = 18
@@ -356,6 +552,10 @@ class LodoliteGames < App
   def copy_pressed? = @info.copy_pressed?
   def info_focused? = @focus_target == FOCUS_INFO && !@info.open?
   def panel_scroll = @info.scroll
+  def link_rects = @info.link_rects
+  def link_hot? = @info.link_hot?
+  def focused_link = @info.focus
+  def link_status = @info.status
 
   # ---- geometry ----
 

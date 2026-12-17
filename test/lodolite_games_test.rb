@@ -124,26 +124,32 @@ end
 
 module RubyOS
   class << self
-    attr_accessor :launched
+    attr_accessor :launched, :opened_urls
   end
 
   def self.launch(name) = launched << name
   def self.sample(_name) = nil
+
+  def self.open_url(url)
+    opened_urls << url
+    'Opening in a new tab…'
+  end
 end
 
 require_relative '../apps/lodolite_games'
 
 class LodoliteGamesTest < Minitest::Test
-  Event = Struct.new(:name, :char, :kind, :x, :y, :wheel)
+  Event = Struct.new(:name, :char, :kind, :x, :y, :wheel, :shift)
 
   def setup
     RubyOS.launched = []
+    RubyOS.opened_urls = []
     Clipboard.text = +''
     @games = LodoliteGames.new
   end
 
   def key(name, char = '')
-    @games.key(Event.new(name, char, nil, nil, nil, nil))
+    @games.key(Event.new(name, char, nil, nil, nil, nil, false))
   end
 
   def test_game_list_has_the_seven_lodolite_games
@@ -191,14 +197,19 @@ class LodoliteGamesTest < Minitest::Test
     assert_equal %w[1 2 3 4 5 6 7], labels
   end
 
-  def test_attribution_text_names_upstream_all_crates_and_licenses
+  def test_attribution_text_names_all_links_crates_and_licenses
+    assert_equal ['https://lodolite.net/',
+                  'https://github.com/jpeckenpaugh/',
+                  'https://crates.io/users/jpeckenpaugh'], LodoliteGames::LINK_URLS
+    assert_equal 3, LodoliteGames::LINK_LABELS.size
     text = @games.attribution_text
-    assert_includes text, 'https://github.com/jpeckenpaugh/ldlt-games'
+    LodoliteGames::LINK_URLS.each { |url| assert_includes text, url }
     LodoliteGames::PACKAGE_NAMES.each { |name| assert_includes text, name }
     assert_equal 7, LodoliteGames::PACKAGE_NAMES.size
     assert_includes text, 'MIT'
     assert_includes text, 'Apache-2.0'
     assert_includes text, 'ldlt-games'
+    refute_includes text, 'github.com/jpeckenpaugh/ldlt-games'
   end
 
   def test_c_shortcut_copies_attribution_links_and_confirms
@@ -213,6 +224,7 @@ class LodoliteGamesTest < Minitest::Test
     @games.draw(canvas)
     joined = canvas.strings.join("\n")
     refute_includes joined, 'github.com/jpeckenpaugh/ldlt-games'
+    LodoliteGames::LINK_URLS.each { |url| refute_includes joined, url }
     refute_includes joined, 'ldlt-games'
     LodoliteGames::PACKAGE_NAMES.each { |name| refute_includes joined, name }
     refute_includes joined, 'Crates'
@@ -231,7 +243,10 @@ class LodoliteGamesTest < Minitest::Test
     @games.draw(canvas)
     joined = texts(canvas).join("\n")
     assert_includes joined, 'About Lodolite Games'
-    assert_includes joined, 'https://github.com/jpeckenpaugh/ldlt-games'
+    LodoliteGames::LINK_URLS.each { |url| assert_includes joined, url }
+    assert_includes joined, 'Lodolite website'
+    assert_includes joined, 'GitHub profile'
+    assert_includes joined, 'Crates.io packages'
     assert_includes joined, 'Crates.io packages:'
     LodoliteGames::PACKAGE_NAMES.each { |name| assert_includes joined, name }
     assert_includes joined, 'MIT'
@@ -365,6 +380,7 @@ class LodoliteGamesTest < Minitest::Test
     @games.draw(canvas)
     joined = texts(canvas).join("\n")
     refute_includes joined, 'github.com/jpeckenpaugh/ldlt-games'
+    LodoliteGames::LINK_URLS.each { |url| refute_includes joined, url }
     LodoliteGames::PACKAGE_NAMES.each { |name| refute_includes joined, name }
     assert_includes texts(canvas), 'Info'
     assert(canvas.calls.any? { |name, _args| name == :text_center })
@@ -393,7 +409,7 @@ class LodoliteGamesTest < Minitest::Test
     assert_operator @games.panel_scroll, :>, 0
     scrolled = FakeCanvas.new
     @games.draw(scrolled)
-    assert_includes texts(scrolled).join("\n"), 'Upstream project:'
+    assert_includes texts(scrolled).join("\n"), 'Lodolite website'
     key('home')
     assert_equal 0, @games.panel_scroll
     key('end')
@@ -407,6 +423,57 @@ class LodoliteGamesTest < Minitest::Test
     refute @games.info_open?
     key('c')
     assert_equal @games.attribution_text, Clipboard.text
+  end
+
+  def test_link_rows_click_open_each_url_without_closing_panel
+    key('i')
+    @games.draw(FakeCanvas.new)
+    rects = @games.link_rects
+    assert_equal 3, rects.size
+    rects.each_with_index do |rect, index|
+      click_center(rect)
+      assert_equal LodoliteGames::LINK_URLS[index], RubyOS.opened_urls.last
+      assert @games.info_open?
+      assert_equal index, @games.focused_link
+      assert_equal 'Opening in a new tab…', @games.link_status
+    end
+    assert_equal LodoliteGames::LINK_URLS, RubyOS.opened_urls
+    assert_empty RubyOS.launched
+  end
+
+  def test_keyboard_chooses_and_opens_links_with_enter_space_and_numbers
+    key('i')
+    @games.draw(FakeCanvas.new)
+    assert_equal 0, @games.focused_link
+    key('right')
+    assert_equal 1, @games.focused_link
+    key('enter')
+    assert_equal [LodoliteGames::LINK_URLS[1]], RubyOS.opened_urls
+    key('left')
+    key('space')
+    assert_equal [LodoliteGames::LINK_URLS[1], LodoliteGames::LINK_URLS[0]], RubyOS.opened_urls
+    key('3', '3')
+    assert_equal LodoliteGames::LINK_URLS[2], RubyOS.opened_urls.last
+    assert_equal 3, RubyOS.opened_urls.size
+    assert_empty RubyOS.launched
+  end
+
+  def test_link_hover_and_keyboard_focus_are_drawn
+    key('i')
+    @games.draw(FakeCanvas.new)
+    rect = @games.link_rects[1]
+    @games.mouse(Event.new('move', '', 'move', rect[0] + 4, rect[1] + 4, nil))
+    assert_equal 1, @games.link_hot?
+    @games.mouse(Event.new('leave', '', 'leave', 0, 0, nil))
+    assert_equal(-1, @games.link_hot?)
+
+    canvas = FakeCanvas.new
+    @games.draw(canvas)
+    assert_focus_ring_at(canvas, @games.link_rects[0])
+    key('right')
+    canvas = FakeCanvas.new
+    @games.draw(canvas)
+    assert_focus_ring_at(canvas, @games.link_rects[1])
   end
 
   private
