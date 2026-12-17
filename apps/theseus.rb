@@ -1395,8 +1395,10 @@ class TheseusAboutPanel
   def draw_status(canvas, left, top, lines)
     return if lines.empty?
 
-    lines.each_with_index do |line, index|
-      UI.text_fit(canvas, left, top + (index * line_h), line, body_w, Theme::GREEN, Gfx::SMALL)
+    index = 0
+    while index < lines.size
+      UI.text_fit(canvas, left, top + (index * line_h), lines[index], body_w, Theme::GREEN, Gfx::SMALL)
+      index += 1
     end
   end
 
@@ -1429,18 +1431,22 @@ class TheseusAboutPanel
   def flow_heading(canvas, left, y, room, text, draw)
     font = compact? ? Gfx::SMALL : Gfx::BOLD
     lines = wrap_lines(canvas, text, room, font)
-    return y + (lines.size * heading_h) + 1 unless draw
-
-    lines.each_with_index { |line, index| canvas.text(left, y + (index * heading_h), line, Theme::TEXT, font) }
+    draw_lines(canvas, left, y, lines, heading_h, Theme::TEXT, font) if draw
     y + (lines.size * heading_h) + 1
   end
 
   def flow_paragraph(canvas, left, y, room, text, color, draw)
     lines = wrap_lines(canvas, text, room, Gfx::SMALL)
-    return y + (lines.size * line_h) unless draw
-
-    lines.each_with_index { |line, index| canvas.text(left, y + (index * line_h), line, color, Gfx::SMALL) }
+    draw_lines(canvas, left, y, lines, line_h, color, Gfx::SMALL) if draw
     y + (lines.size * line_h)
+  end
+
+  def draw_lines(canvas, left, top, lines, step, color, font)
+    index = 0
+    while index < lines.size
+      canvas.text(left, top + (index * step), lines[index], color, font)
+      index += 1
+    end
   end
 
   def flow_images(canvas, left, y, room, draw)
@@ -1485,8 +1491,10 @@ class TheseusAboutPanel
       canvas.scale(image, ix, iy, img_w, img_h)
     end
     ty = iy + img_h + 4
-    lines.each_with_index do |line, row|
-      canvas.text(x + pad, ty + (row * line_h), line, Theme::DIM, Gfx::SMALL)
+    row = 0
+    while row < lines.size
+      canvas.text(x + pad, ty + (row * line_h), lines[row], Theme::DIM, Gfx::SMALL)
+      row += 1
     end
   end
 
@@ -1532,13 +1540,17 @@ class TheseusAboutPanel
   # UI.wrap_to breaks at spaces only; this also splits a long word (a URL)
   # so nothing is ever wider than room.
   def wrap_lines(canvas, text, room, font)
+    wrapped = UI.wrap_to(canvas, text, room, font)
     lines = []
-    UI.wrap_to(canvas, text, room, font).each do |row|
+    index = 0
+    while index < wrapped.size
+      row = wrapped[index]
       if canvas.text_w(row, font) <= room
         lines << row
       else
         split_long_row(canvas, row, room, font, lines)
       end
+      index += 1
     end
     lines
   end

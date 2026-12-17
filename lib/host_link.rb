@@ -73,7 +73,11 @@ class HostLink
     return false unless HostLink.valid_open_url?(url)
 
     length = url.bytesize
-    length.times { |index| HW.hw_poke8(@base + OPEN_TEXT + index, url.getbyte(index)) }
+    index = 0
+    while index < length
+      HW.hw_poke8(@base + OPEN_TEXT + index, url.getbyte(index))
+      index += 1
+    end
     HW.hw_poke32(@base + (OPEN_LENGTH * 4), length)
     @opens_told += 1
     HW.hw_poke32(@base + (OPEN_REQUESTS * 4), @opens_told & 0xFFFFFFFF)
