@@ -3,6 +3,7 @@
 # The rule tests mirror ldlt-theseus 0.1.3 (commit
 # b4209a380f4143dd8d58ea401ad258f11056790c) without needing Cargo.
 require 'minitest/autorun'
+require_relative '../lib/clipboard'
 
 class App
   attr_accessor :window, :force_width, :force_height
@@ -22,8 +23,152 @@ module Port
 end
 
 module UI
+  FOCUS = 0xFF4C9AFF
+
   def self.inside?(rect, x, y)
     x >= rect[0] && y >= rect[1] && x < rect[0] + rect[2] && y < rect[1] + rect[3]
+  end
+
+  def self.text_fit(canvas, x, y, text, room, color, font = Gfx::UI)
+    drawn = text
+    if canvas.text_w(drawn, font) > room
+      drawn = drawn[0, [drawn.length - 1, 0].max]
+      drawn = drawn[0, [drawn.length - 1, 0].max] while drawn.length > 1 && canvas.text_w("#{drawn}…", font) > room
+      drawn = "#{drawn}…"
+    end
+    canvas.text(x, y, drawn, color, font)
+  end
+
+  def self.wrap_to(canvas, text, room, font = Gfx::UI)
+    lines = []
+    line = +''
+    text.split.each do |word|
+      longer = line.empty? ? word : "#{line} #{word}"
+      if canvas.text_w(longer, font) > room && !line.empty?
+        lines << line
+        line = word
+      else
+        line = longer
+      end
+    end
+    lines << line unless line.empty?
+    lines
+  end
+
+  def self.focus_ring(canvas, x, y, w, h, radius)
+    canvas.rrect_line(x - 2, y - 2, w + 4, h + 4, radius + 2, Theme::BLUE)
+  end
+
+  def self.scrollbar(canvas, x, y, w, h, _first, shown, total)
+    return if total <= shown || h < 24
+
+    canvas.rrect(x + w - 8, y + 4, 4, 20, 2, 0x50FFFFFF)
+  end
+end
+
+module Gfx
+  UI = 0
+  BOLD = 1
+  MONO = 2
+  SMALL = 3
+  TITLE = 4
+
+  def self.mix(from, to, amount)
+    weight = (amount * 256).round
+    keep = 256 - weight
+    red_blue = ((((from & 0xFF00FF) * keep) + ((to & 0xFF00FF) * weight)) >> 8) & 0xFF00FF
+    green = ((((from >> 8) & 0xFF00FF) * keep) + (((to >> 8) & 0xFF00FF) * weight)) & 0xFF00FF00
+    red_blue | green
+  end
+
+  def self.alpha(color, alpha)
+    (color & 0xFFFFFF) | ((alpha & 0xFF) << 24)
+  end
+end
+
+module Theme
+  WINDOW = 0xFF1C1D26
+  PANEL = 0xFF252733
+  FIELD = 0xFF14151C
+  BORDER = 0xFF343747
+  TEXT = 0xFFE8E9F0
+  DIM = 0xFF9095A8
+  FAINT = 0xFF5A5F73
+  ACCENT = 0xFFE5245E
+  ACCENT2 = 0xFF7C5CFF
+  BLUE = 0xFF4C9AFF
+  GREEN = 0xFF3DD68C
+  YELLOW = 0xFFFFC145
+  ORANGE = 0xFFFF8A3D
+  SELECTION = 0x664C9AFF
+  TITLE_OFF = 0xFF20212B
+
+  def self.accent = ACCENT
+end
+
+# only the pixels matter for the lazily decoded embedded images
+class Canvas
+  attr_reader :w, :h, :px
+
+  def initialize(w, h, _color = 0)
+    @w = w
+    @h = h
+    @px = Array.new(w * h, 0)
+  end
+end
+
+class FakeCanvas
+  attr_reader :calls
+
+  def initialize
+    @calls = []
+  end
+
+  def clear(color) = record(:clear, color)
+  def text(x, y, str, color, font) = record(:text, x, y, str, color, font)
+  def text_w(str, _font) = str.length * 6
+  def rrect(x, y, w, h, radius, color) = record(:rrect, x, y, w, h, radius, color)
+  def rrect_line(x, y, w, h, radius, color) = record(:rrect_line, x, y, w, h, radius, color)
+  def circle(cx, cy, radius, color) = record(:circle, cx, cy, radius, color)
+  def tri(x0, y0, x1, y1, x2, y2, color) = record(:tri, x0, y0, x1, y1, x2, y2, color)
+  def line(x0, y0, x1, y1, color) = record(:line, x0, y0, x1, y1, color)
+  def fill(x, y, w, h, color) = record(:fill, x, y, w, h, color)
+  def shadow(x, y, w, h, radius, size, alpha) = record(:shadow, x, y, w, h, radius, size, alpha)
+  def clip(x, y, w, h) = record(:clip, x, y, w, h)
+  def noclip = record(:noclip)
+  def draw(src, x, y) = record(:draw, src, x, y)
+  def scale(src, x, y, w, h) = record(:scale, src, x, y, w, h)
+
+  def text_center(x, y, w, h, str, color, font)
+    record(:text_center, x, y, w, h, str, color, font)
+  end
+
+  def button(x, y, w, h, label, hot: false, primary: false)
+    record(:button, x, y, w, h, label, hot, primary)
+  end
+
+  def texts
+    @calls.filter_map do |name, args|
+      case name
+      when :text then args[2]
+      when :text_center then args[4]
+      end
+    end
+  end
+
+  def draw_calls
+    @calls.select do |name, _args|
+      case name
+      when :draw, :scale then true
+      else false
+      end
+    end
+  end
+
+  private
+
+  def record(name, *args)
+    @calls << [name, args]
   end
 end
 
@@ -31,6 +176,7 @@ require_relative '../apps/theseus'
 
 KeyStub = Struct.new(:name, :char, :shift)
 MouseStub = Struct.new(:kind, :x, :y)
+WheelStub = Struct.new(:kind, :x, :y, :wheel)
 
 module TheseusTestSupport
   R = TheseusRules
@@ -781,5 +927,323 @@ class TheseusAppTest < Minitest::Test
     app.mouse(MouseStub.new('down', first_x, first_y))
     app.mouse(MouseStub.new('drag', second_x, second_y))
     assert_equal [cell(0, 1).index, E], app.hot_wall
+  end
+end
+
+class TheseusAboutTest < Minitest::Test
+  include TheseusTestSupport
+
+  # ---- About overlay ----
+
+  def open_about(app)
+    app.key(key('a'))
+    assert app.about_open?
+  end
+
+  def texts(canvas)
+    canvas.calls.filter_map do |name, args|
+      case name
+      when :text then args[2]
+      when :text_center then args[4]
+      end
+    end
+  end
+
+  def test_about_button_opens_and_shortcut_a_toggles_it
+    app = new_app
+    refute app.about_open?
+    rect = app.about_button_rect
+    assert_operator rect[0] + rect[2], :<=, app.width
+    assert_operator rect[0], :>=, 0
+    app.mouse(MouseStub.new('move', rect[0] + 2, rect[1] + 2))
+    assert app.hot_about
+    app.mouse(MouseStub.new('down', rect[0] + 2, rect[1] + 2))
+    assert app.about_open?
+    refute app.running
+    app.key(key('a'))
+    refute app.about_open?
+    app.key(key('a'))
+    assert app.about_open?
+    app.key(key('esc'))
+    refute app.about_open?
+  end
+
+  def test_about_button_again_escape_and_clicking_outside_close_it
+    app = new_app
+    open_about(app)
+    canvas = FakeCanvas.new
+    app.draw(canvas)
+    rect = app.about_button_rect
+    assert(canvas.calls.any? { |name, args| name == :button && args[4] == 'About' && args[6] == true })
+    app.mouse(MouseStub.new('down', rect[0] + 2, rect[1] + 2))
+    refute app.about_open?
+
+    open_about(app)
+    app.key(key('escape'))
+    refute app.about_open?
+
+    open_about(app)
+    app.mouse(MouseStub.new('down', 4, 4))
+    refute app.about_open?
+  end
+
+  def test_about_overlay_shows_history_images_credits_and_links
+    app = new_app
+    open_about(app)
+    canvas = FakeCanvas.new
+    app.draw(canvas)
+    joined = texts(canvas).join("\n")
+    flat = texts(canvas).join(' ')
+    ['About Theseus', 'Bell Labs', '1950', 'Claude Shannon', 'Mighty Mouse', '5×5',
+     'brass wheels', '75 telephone relays', '2-bit', '24 moves', '1951 Macy Conference',
+     '1952 Bell Labs', 'Popular Science', 'reconstruction from ldlt-theseus'].each do |part|
+      assert_includes flat, part
+    end
+    assert_includes flat, 'Claude Shannon with the open case of Theseus, 1952 — via theseus.livive.net'
+    assert_includes flat, 'The wheeled magnetic mouse with copper whiskers — via theseus.livive.net'
+    assert_includes joined, 'Explore more…'
+    assert_includes joined, 'Source on GitHub'
+    assert_includes joined, TheseusAboutPanel::LINK_URLS[0]
+    assert_includes joined, TheseusAboutPanel::LINK_URLS[1]
+    assert_equal 2, canvas.draw_calls.size
+    assert_equal %i[draw draw], canvas.draw_calls.map(&:first)
+    image_calls = canvas.draw_calls
+    assert_same TheseusAboutImages.shannon, image_calls[0][1][0]
+    assert_same TheseusAboutImages.mouse, image_calls[1][1][0]
+  end
+
+  def test_about_overlay_intercepts_game_keys_and_mouse
+    app = new_app
+    app.key(key('2', '2'))
+    assert_equal Theseus::START_MODE, app.edit_mode
+    app.key(key('a'))
+    assert app.about_open?
+    start_x, start_y = app.cell_center(cell(2, 2).index)
+    wall_x = app.grid_left + app.cell_size
+    wall_y = app.grid_top + (app.cell_size / 2)
+    walls = [app.machine.maze.horizontal_mask, app.machine.maze.vertical_mask]
+    app.key(key('space'))
+    app.key(key('p'))
+    app.key(key('r'))
+    app.key(key('right'))
+    app.key(key('down', 'down', shift: true))
+    app.mouse(MouseStub.new('down', wall_x, wall_y))
+    app.mouse(MouseStub.new('down', start_x, start_y))
+    assert app.about_open?
+    assert_equal Theseus::START_MODE, app.edit_mode
+    assert_equal 0, app.instance_variable_get(:@steps)
+    assert_equal 0, app.machine.run_moves
+    assert_equal cell(0, 0), app.start_cell
+    assert_equal 0, app.cursor
+    assert_equal walls, [app.machine.maze.horizontal_mask, app.machine.maze.vertical_mask]
+    refute app.running
+  end
+
+  def test_about_overlay_pauses_running_and_resumes_on_close
+    saved_ticks = Port.ticks
+    Port.ticks = 100
+    app = new_app
+    app.key(key('p'))
+    assert app.running
+    app.key(key('a'))
+    assert app.about_open?
+    refute app.running
+    steps = app.instance_variable_get(:@steps)
+    Port.ticks += 50
+    app.tick
+    assert_equal steps, app.instance_variable_get(:@steps)
+    app.key(key('a'))
+    refute app.about_open?
+    assert app.running
+    Port.ticks += 12
+    app.tick
+    assert_operator app.instance_variable_get(:@steps), :>, steps
+  ensure
+    Port.ticks = saved_ticks
+  end
+
+  def test_about_scrolls_with_keys_wheel_and_clamps
+    app = new_app
+    open_about(app)
+    canvas = FakeCanvas.new
+    app.draw(canvas)
+    about = app.about
+    assert_operator about.max_scroll, :>, 0
+    assert_equal 0, about.scroll
+
+    app.key(key('down'))
+    assert_operator about.scroll, :>, 0
+    app.key(key('pgdn'))
+    page = about.scroll
+    assert_operator page, :>, 0
+    app.key(key('end'))
+    assert_equal about.max_scroll, about.scroll
+    app.key(key('down'))
+    assert_equal about.max_scroll, about.scroll
+    app.key(key('home'))
+    assert_equal 0, about.scroll
+    app.key(key('up'))
+    assert_equal 0, about.scroll
+    app.key(key('pgup'))
+    assert_equal 0, about.scroll
+
+    app.mouse(WheelStub.new('wheel', 100, 100, 1))
+    assert_operator about.scroll, :>, 0
+    first = about.scroll
+    app.mouse(WheelStub.new('wheel', 100, 100, -1))
+    assert_operator about.scroll, :<, first
+    app.mouse(WheelStub.new('wheel', 100, 100, -5))
+    assert_equal 0, about.scroll
+    app.mouse(WheelStub.new('wheel', 100, 100, 50))
+    assert_equal about.max_scroll, about.scroll
+  end
+
+  def test_about_compact_200x120_fits_and_scrolls_without_overflow
+    app = compact_about_app
+    px, py, pw, ph = app.about.panel_rect
+    assert_compact_panel_bounds(px, py, pw, ph)
+    canvas = FakeCanvas.new
+    app.draw(canvas)
+    assert_operator app.about.max_scroll, :>, 0
+    assert_equal %i[scale scale], canvas.draw_calls.map(&:first)
+    assert_text_inside_window(canvas)
+    assert_compact_scroll_moves_content(app, canvas, px, pw)
+  end
+
+  def compact_about_app
+    app = new_app
+    app.force_width = 200
+    app.force_height = 120
+    open_about(app)
+    app
+  end
+
+  def assert_compact_panel_bounds(x, y, w, h)
+    assert_operator x, :>=, 0
+    assert_operator y, :>=, 0
+    assert_operator x + w, :<=, 200
+    assert_operator y + h, :<=, 120
+  end
+
+  def assert_text_inside_window(canvas)
+    texts(canvas).each do |line|
+      assert_operator canvas.text_w(line, Gfx::SMALL), :<=, 200, "text too wide: #{line}"
+    end
+    canvas.calls.each do |name, args|
+      next unless name == :text
+
+      assert_operator args[0], :>=, 0, "text left of window: #{args.inspect}"
+      assert_operator args[0] + canvas.text_w(args[2], Gfx::SMALL), :<=, 200, "text overflows: #{args.inspect}"
+      assert_operator args[1], :>=, 0
+    end
+  end
+
+  def text_y(canvas, wanted)
+    canvas.calls.find { |name, args| name == :text && args[2] == wanted }[1][1]
+  end
+
+  def assert_compact_scroll_moves_content(app, canvas, panel_x, panel_w)
+    first_y = text_y(canvas, 'Bell Labs · 1950')
+    app.key(key('down'))
+    scrolled = FakeCanvas.new
+    app.draw(scrolled)
+    assert_operator text_y(scrolled, 'Bell Labs · 1950'), :<, first_y
+    rect = app.about.link_rects[0]
+    assert_operator rect[0], :>=, panel_x
+    assert_operator rect[0] + rect[2], :<=, panel_x + panel_w
+    assert_operator rect[2], :>, 20
+  end
+
+  def test_about_links_click_focus_hover_and_status
+    app = open_about_drawn
+    canvas = @about_canvas
+    about = app.about
+    rect0 = about.link_rects[0]
+    rect1 = about.link_rects[1]
+    assert_equal 0, about.focus
+    assert_focus_ring(canvas, rect0[0] - 2, rect0[1] - 2)
+    app.mouse(MouseStub.new('move', rect1[0] + 5, rect1[1] + 5))
+    assert_equal 1, about.hot
+    hover_canvas = FakeCanvas.new
+    app.draw(hover_canvas)
+    assert_hover_border(hover_canvas, rect1)
+    app.mouse(MouseStub.new('move', -1, -1))
+    assert_equal(-1, about.hot)
+    app.mouse(MouseStub.new('down', rect0[0] + 5, rect0[1] + 5))
+    assert_equal TheseusAboutPanel::LINK_URLS[0], Clipboard.text
+    assert_includes about.status, 'Link copied:'
+    assert_includes about.status, 'https://theseus.livive.net/'
+    status_canvas = FakeCanvas.new
+    app.draw(status_canvas)
+    assert_includes texts(status_canvas).join("\n"), 'Link copied:'
+  end
+
+  def open_about_drawn
+    app = new_app
+    open_about(app)
+    @about_canvas = FakeCanvas.new
+    app.draw(@about_canvas)
+    app
+  end
+
+  def assert_focus_ring(canvas, x, y)
+    assert(canvas.calls.any? do |name, args|
+      name == :rrect_line && args[0] == x && args[1] == y && args[5] == Theme::BLUE
+    end)
+  end
+
+  def assert_hover_border(canvas, rect)
+    color = Gfx.mix(Theme::BORDER, Theme::TEXT, 0.35)
+    assert(canvas.calls.any? do |name, args|
+      name == :rrect_line && args[0] == rect[0] && args[1] == rect[1] && args[5] == color
+    end)
+  end
+
+  def test_about_links_keyboard_tab_arrows_enter_space_and_digits
+    app = open_about_drawn
+    about = app.about
+    app.key(key('tab'))
+    assert_equal 1, about.focus
+    app.key(key('enter'))
+    assert_equal TheseusAboutPanel::LINK_URLS[1], Clipboard.text
+    assert_includes about.status, 'https://github.com/jpeckenpaugh/theseus-livive-net'
+    app.key(key('left'))
+    assert_equal 0, about.focus
+    app.key(key('space'))
+    assert_equal TheseusAboutPanel::LINK_URLS[0], Clipboard.text
+    Clipboard.text = +''
+    app.key(key('2', '2'))
+    assert_equal TheseusAboutPanel::LINK_URLS[1], Clipboard.text
+    Clipboard.text = +''
+    app.key(key('1', '1'))
+    assert_equal TheseusAboutPanel::LINK_URLS[0], Clipboard.text
+    assert app.about_open?
+  end
+
+  def test_about_image_data_decodes_lazily_to_canvas_pixels_and_caches
+    saved_shannon = TheseusAboutImages.instance_variable_get(:@shannon)
+    saved_mouse = TheseusAboutImages.instance_variable_get(:@mouse)
+    TheseusAboutImages.instance_variable_set(:@shannon, nil)
+    TheseusAboutImages.instance_variable_set(:@mouse, nil)
+    shannon = TheseusAboutImages.shannon
+    assert_same shannon, TheseusAboutImages.shannon
+    assert_instance_of Canvas, shannon
+    assert_equal [160, 202], [shannon.w, shannon.h]
+    assert_equal 160 * 202, shannon.px.size
+    assert(shannon.px.all? { |pixel| (pixel >> 24) == 255 })
+    assert_operator shannon.px.uniq.size, :<=, 16
+    assert_operator shannon.px.uniq.size, :>, 1
+    mouse = TheseusAboutImages.mouse
+    assert_same mouse, TheseusAboutImages.mouse
+    assert_equal [160, 202], [mouse.w, mouse.h]
+    refute_equal shannon.px.first, mouse.px.first
+    assert_equal 0, TheseusAboutImages.six('A'.ord)
+    assert_equal 26, TheseusAboutImages.six('a'.ord)
+    assert_equal 52, TheseusAboutImages.six('0'.ord)
+    assert_equal 62, TheseusAboutImages.six('+'.ord)
+    assert_equal 63, TheseusAboutImages.six('/'.ord)
+  ensure
+    TheseusAboutImages.instance_variable_set(:@shannon, saved_shannon)
+    TheseusAboutImages.instance_variable_set(:@mouse, saved_mouse)
   end
 end
