@@ -710,7 +710,418 @@ class CheckersSearch
   end
 end
 
+# One move's visual tween: a path of playable squares, the captured square
+# (or -1) for each hop, the moving piece and the Port.ticks it started at.
+# Pure value object: tick samples it, draw only reads the sampled frame.
+class CheckersAnimation
+  attr_reader :path, :captures, :piece, :started_at, :hop_ticks
+
+  def initialize(path, captures, piece, started_at, hop_ticks)
+    @path = path
+    @captures = captures
+    @piece = piece
+    @started_at = started_at
+    @hop_ticks = hop_ticks
+  end
+
+  def hops = @path.size - 1
+  def destination = @path[-1]
+  def total_ticks = @hop_ticks * hops
+  def done?(now) = (now - @started_at) >= total_ticks
+
+  def hop_at(now)
+    elapsed = now - @started_at
+    return 0 if elapsed <= 0
+
+    index = elapsed / @hop_ticks
+    index >= hops ? hops - 1 : index
+  end
+
+  def from_at(now) = @path[hop_at(now)]
+  def to_at(now) = @path[hop_at(now) + 1]
+  def captured_at(now) = @captures[hop_at(now)]
+
+  def progress_at(now)
+    elapsed = now - @started_at
+    remaining = elapsed - (hop_at(now) * @hop_ticks)
+    return 1.0 if remaining >= @hop_ticks
+    return 0.0 if remaining <= 0
+
+    remaining.to_f / @hop_ticks
+  end
+
+  # The captured square between two indices, or -1 for an ordinary step.
+  def self.captured_between(from, to)
+    from_row, from_col = CheckersState.index_to_coord(from)
+    to_row, to_col = CheckersState.index_to_coord(to)
+    return -1 unless (to_row - from_row).abs == 2 && (to_col - from_col).abs == 2
+
+    CheckersState.coord_to_index((from_row + to_row) / 2, (from_col + to_col) / 2) || -1
+  end
+
+  def self.captures_for(path)
+    captures = []
+    i = 0
+    while i < path.size - 1
+      captures << captured_between(path[i], path[i + 1])
+      i += 1
+    end
+    captures
+  end
+end
+
+# Drawing, chrome and hints for the Checkers app. Kept out of the App class
+# so the rule/wiring class stays small; it relies on the app's geometry and
+# state accessors when included.
+module CheckersVisuals
+  RED_RIM = 0xFFFFB3C8
+  RED_DISC = Theme::ACCENT
+  RED_GLINT = 0x66FFFFFF
+  BLACK_RIM = 0xFFD0D5EA
+  BLACK_DISC = 0xFF161821
+  BLACK_GLINT = 0x44FFFFFF
+  SHADOW = 0x66000000
+  SHADE = 0x33000000
+  GLOW = 0x664C9AFF
+
+  # ---- drawing ----
+
+  def draw(canvas)
+    canvas.clear(Theme::WINDOW)
+    draw_header(canvas)
+    draw_board(canvas)
+    draw_footer(canvas)
+  end
+
+  def status_text
+    return result_text if over?
+    return @message unless @message.empty?
+    return 'Computer is thinking…' if @searching
+    return 'Continue the jump with the selected piece.' if @game.must_continue_from
+    return 'A capture is required.' if capture_required?
+
+    "#{turn_name(@game.turn)} to move"
+  end
+
+  def result_text
+    case @game.winner
+    when CheckersState::PLAYER_RED then 'Red wins!'
+    when CheckersState::PLAYER_BLACK then 'Black wins!'
+    else 'Draw — 80 moves without progress.'
+    end
+  end
+
+  def turn_name(player)
+    return player == Checkers::HUMAN_PLAYER ? 'Red' : 'Black' unless computer_mode?
+
+    player == Checkers::HUMAN_PLAYER ? 'Red (you)' : 'Black (computer)'
+  end
+
+  def status_color
+    return Theme::GREEN if over? && @game.winner == CheckersState::PLAYER_RED
+    return Theme::ORANGE if over? && @game.winner == CheckersState::PLAYER_BLACK
+    return Theme::DIM if over?
+    return Theme::YELLOW unless @message.empty?
+    return Theme::YELLOW if @game.must_continue_from || capture_required?
+
+    Theme::TEXT
+  end
+
+  def mode_text
+    return 'Two players' unless computer_mode?
+
+    "Computer (#{CheckersAI.label(Checkers::DIFFICULTY)})"
+  end
+
+  def capture_notice?
+    return false if over?
+
+    !@game.must_continue_from.nil? || capture_required?
+  end
+
+  def draw_header(canvas)
+    room = width - (2 * margin)
+    if compact?
+      draw_status(canvas, 7, Gfx::UI, room)
+    else
+      draw_status(canvas, 10, Gfx::TITLE, room)
+      red, black = @game.piece_counts
+      sub = "Red #{red}  •  Black #{black}  •  #{mode_text}"
+      draw_centered_fit(canvas, 42, sub, Theme::DIM, Gfx::SMALL, room)
+    end
+  end
+
+  def draw_status(canvas, y, font, room)
+    fitted = UI.ellipsis(canvas, status_text, room, font)
+    w = canvas.text_w(fitted, font)
+    x = (width - w) / 2
+    draw_notice_banner(canvas, x, y, w, font) if capture_notice?
+    canvas.text(x, y, fitted, status_color, font)
+  end
+
+  def draw_notice_banner(canvas, x, y, w, font)
+    height = canvas.font_h(font) + 8
+    glow = @pulse / 100.0
+    fill = Gfx.mix(Theme::WINDOW, Theme::ORANGE, 0.14 + (glow * 0.16))
+    edge = Gfx.mix(Theme::BORDER, Theme::YELLOW, 0.30 + (glow * 0.35))
+    left = x - 10
+    left = margin if left < margin
+    right = x + w + 10
+    right = width - margin if right > width - margin
+    bar_w = [right - left, 1].max
+    canvas.rrect(left, y - 4, bar_w, height, 8, fill)
+    canvas.rrect_line(left, y - 4, bar_w, height, 8, edge)
+  end
+
+  def draw_centered_fit(canvas, y, text, color, font, room)
+    fitted = UI.ellipsis(canvas, text, room, font)
+    w = canvas.text_w(fitted, font)
+    canvas.text((width - w) / 2, y, fitted, color, font)
+  end
+
+  def draw_board(canvas)
+    draw_board_background(canvas)
+    destinations = @selected >= 0 ? legal_destinations(@selected) : []
+    square = 0
+    while square < 32
+      draw_square(canvas, square, destinations)
+      square += 1
+    end
+    destinations.each { |dest| draw_destination_hint(canvas, dest) } unless destinations.empty?
+    draw_animation(canvas)
+    draw_cursor(canvas) if @cursor >= 0 && !over? && cell_size > 10
+  end
+
+  def draw_board_background(canvas)
+    x = grid_left - 3
+    y = grid_top - 3
+    side = grid_side + 6
+    canvas.rrect(x, y, side, side, 10, Theme::FIELD)
+    canvas.rrect_line(x, y, side, side, 10, Theme::BORDER)
+  end
+
+  def draw_square(canvas, square, destinations)
+    x, y = cell_center(square)
+    canvas.fill(x, y, cell_size, cell_size, square_color(square, destinations))
+    return unless cell_size >= 6
+
+    draw_piece(canvas, square, x, y)
+  end
+
+  def square_color(square, destinations)
+    base = base_square_color(square)
+    return Gfx.mix(base, Theme::BLUE, 0.35) if square == @selected
+
+    if destinations.include?(square)
+      tint = destination_jump?(square) ? Theme::ORANGE : Theme::GREEN
+      return Gfx.mix(base, tint, square == @hot_square ? 0.50 : 0.30)
+    end
+    return Gfx.mix(base, Theme::YELLOW, 0.22) if square == @last_to
+    return Gfx.mix(base, Theme::YELLOW, 0.12) if square == @last_from
+    return Gfx.mix(base, 0xFFFFFFFF, 0.10) if square == @hot_square && selectable_square?(square)
+
+    base
+  end
+
+  def base_square_color(square)
+    row, = CheckersState.index_to_coord(square)
+    if row.even?
+      Gfx.mix(Theme::PANEL, Theme::BORDER, 0.16)
+    else
+      Gfx.mix(Theme::PANEL, Theme::FIELD, 0.22)
+    end
+  end
+
+  def selectable_square?(square)
+    CheckersState.player_piece?(@game.board[square], @game.turn) && !moves_from(square).empty?
+  end
+
+  def draw_piece(canvas, square, x, y)
+    piece = @game.board[square]
+    return if piece == CheckersState::EMPTY
+    return if @anim && square == @anim.destination
+
+    cx = x + (cell_size / 2)
+    cy = y + (cell_size / 2)
+    draw_piece_shape(canvas, piece, cx, cy, square == @selected)
+  end
+
+  def draw_piece_shape(canvas, piece, cx, cy, selected)
+    radius = [(cell_size * 36) / 100, 2].max
+    canvas.circle(cx + 1, cy + 2, radius, SHADOW) if radius >= 3
+    draw_piece_glow(canvas, cx, cy, radius) if selected
+    if CheckersState.red?(piece)
+      draw_disc(canvas, cx, cy, radius, RED_RIM, RED_DISC, RED_GLINT)
+    else
+      draw_disc(canvas, cx, cy, radius, BLACK_RIM, BLACK_DISC, BLACK_GLINT)
+    end
+    draw_king_mark(canvas, cx, cy, radius, disc_color(piece)) if CheckersState.king?(piece)
+  end
+
+  def disc_color(piece) = CheckersState.red?(piece) ? RED_DISC : BLACK_DISC
+
+  def draw_piece_glow(canvas, cx, cy, radius)
+    ring = [cell_size / 14, 3].max
+    canvas.circle(cx, cy, radius + ring + 2, GLOW)
+    canvas.circle(cx, cy, radius + ring, Theme::BLUE)
+  end
+
+  def draw_disc(canvas, cx, cy, radius, rim, disc, glint)
+    rim_width = [radius / 7, 2].max
+    inner = [radius - rim_width, 1].max
+    canvas.circle(cx, cy, radius, rim)
+    canvas.circle(cx, cy, inner, disc)
+    return if radius < 6
+
+    shade_radius = [(radius * 45) / 100, 1].max
+    canvas.circle(cx + (radius / 5), cy + (radius / 5), shade_radius, SHADE)
+    glint_radius = [radius / 4, 1].max
+    canvas.circle(cx - (radius / 3), cy - (radius / 3), glint_radius, glint)
+  end
+
+  def draw_king_mark(canvas, cx, cy, radius, disc)
+    inner = [radius - [radius / 7, 2].max, 1].max
+    if inner < 4
+      canvas.circle(cx, cy, [radius / 2, 1].max, Theme::YELLOW)
+      return
+    end
+
+    outer = [(inner * 64) / 100, 2].max
+    if cell_size >= 22
+      draw_king_ring(canvas, cx, cy, outer, [radius / 9, 1].max, disc)
+      draw_king_star(canvas, cx, cy)
+    else
+      thickness = [radius / 10, 1].max
+      draw_king_ring(canvas, cx, cy, outer, thickness, disc)
+      second = [outer - (thickness * 2), 1].max
+      draw_king_ring(canvas, cx, cy, second, 1, disc) if second >= 2
+      canvas.circle(cx, cy, [radius / 5, 1].max, Theme::YELLOW)
+    end
+  end
+
+  def draw_king_ring(canvas, cx, cy, outer, thickness, disc)
+    canvas.circle(cx, cy, outer, Theme::YELLOW)
+    canvas.circle(cx, cy, [outer - thickness, 1].max, disc) if outer > thickness
+  end
+
+  def draw_king_star(canvas, cx, cy)
+    font = cell_size >= 40 ? Gfx::TITLE : Gfx::BOLD
+    x = cx.to_i - (cell_size / 2)
+    y = cy.to_i - (cell_size / 2)
+    canvas.text_center(x, y, cell_size, cell_size, '★', Theme::YELLOW, font)
+  end
+
+  def draw_cursor(canvas)
+    x, y = cell_center(@cursor)
+    draw_cursor_ring(canvas, x, y)
+  end
+
+  def draw_cursor_ring(canvas, x, y)
+    radius = [cell_size / 6, 2].max
+    UI.focus_ring(canvas, x + 1, y + 1, cell_size - 2, cell_size - 2, radius)
+  end
+
+  def draw_animation(canvas)
+    return unless @anim
+    return if cell_size < 6
+
+    cx, cy = animated_center
+    draw_piece_shape(canvas, @anim.piece, cx, cy, false)
+    draw_capture_pop(canvas) if @anim_captured >= 0
+  end
+
+  def animated_center
+    from_row, from_col = CheckersState.index_to_coord(@anim_from)
+    to_row, to_col = CheckersState.index_to_coord(@anim_to)
+    t = ease_progress(@anim_progress)
+    col = from_col.to_f + ((to_col - from_col) * t)
+    row = from_row.to_f + ((to_row - from_row) * t)
+    [(grid_left + ((col + 0.5) * cell_size)), (grid_top + ((row + 0.5) * cell_size))]
+  end
+
+  def ease_progress(progress)
+    p = progress
+    p = 0.0 if p < 0.0
+    p = 1.0 if p > 1.0
+    p * p * (3.0 - (2.0 * p))
+  end
+
+  def draw_capture_pop(canvas)
+    return if @anim_progress < 0.15
+
+    t = (@anim_progress - 0.15) / 0.85
+    t = 1.0 if t > 1.0
+    x, y = cell_center(@anim_captured)
+    cx = x + (cell_size / 2)
+    cy = y + (cell_size / 2)
+    radius = [(cell_size * (0.14 + (0.24 * t))).to_i, 2].max
+    alpha = ((1.0 - t) * 190).to_i
+    canvas.circle(cx, cy, radius, Gfx.alpha(Theme::YELLOW, alpha))
+  end
+
+  def draw_destination_hint(canvas, square)
+    return if cell_size < 6
+
+    x, y = cell_center(square)
+    cx = x + (cell_size / 2)
+    cy = y + (cell_size / 2)
+    if destination_jump?(square)
+      draw_capture_hint(canvas, cx, cy)
+    else
+      draw_step_hint(canvas, cx, cy)
+    end
+  end
+
+  def destination_jump?(square)
+    @selected >= 0 && @game.legal_moves.any? { |mv| mv.from == @selected && mv.to == square && mv.is_jump }
+  end
+
+  def draw_step_hint(canvas, cx, cy)
+    radius = [cell_size / 11, 2].max
+    canvas.circle(cx, cy, radius + 2, SHADOW)
+    canvas.circle(cx, cy, radius + 1, Theme::GREEN)
+    canvas.circle(cx, cy, [radius - 1, 1].max, Gfx.mix(Theme::GREEN, 0xFFFFFFFF, 0.45))
+  end
+
+  def draw_capture_hint(canvas, cx, cy)
+    outer = [cell_size / 6, 4].max
+    ring = [cell_size / 16, 2].max
+    dot = [cell_size / 16, 1].max
+    canvas.circle(cx, cy, outer + 2, SHADOW)
+    canvas.circle(cx, cy, outer, Theme::ORANGE)
+    canvas.circle(cx, cy, [outer - ring, 2].max, Theme::FIELD)
+    canvas.circle(cx, cy, dot, Theme::ORANGE)
+  end
+
+  def draw_footer(canvas)
+    labels = compact? ? Checkers::COMPACT_LABELS : Checkers::BUTTON_LABELS
+    labels.each_with_index do |label, index|
+      x, y, w, h = button_rect(index)
+      primary = button_primary?(index)
+      canvas.button(x, y, w, h, label, hot: @hot_button == index, primary: primary)
+    end
+    draw_hint(canvas) unless compact?
+  end
+
+  def button_primary?(index)
+    return over? if index == Checkers::NEW_BUTTON
+    return @mode == Checkers::MODE_TWO_PLAYERS if index == Checkers::TWO_BUTTON
+
+    @mode == Checkers::MODE_COMPUTER
+  end
+
+  def draw_hint(canvas)
+    hint = 'Arrows move  •  Enter select/move  •  N new game  •  M mode  •  Esc clear'
+    room = width - (2 * margin)
+    fitted = UI.ellipsis(canvas, hint, room, Gfx::SMALL)
+    w = canvas.text_w(fitted, Gfx::SMALL)
+    canvas.text((width - w) / 2, height - 22, fitted, Theme::DIM, Gfx::SMALL)
+  end
+end
+
 class Checkers < App
+  include CheckersVisuals
+
   MODE_TWO_PLAYERS = 0
   MODE_COMPUTER = 1
 
@@ -725,10 +1136,8 @@ class Checkers < App
   BUTTON_LABELS = ['New Game', '2 Players', 'Computer'].freeze
   COMPACT_LABELS = %w[New 2P CPU].freeze
 
-  RED_RIM = 0xFFFF6B95
-  RED_DISC = Theme::ACCENT
-  BLACK_RIM = 0xFF9AA0B8
-  BLACK_DISC = 0xFF3A3D50
+  ANIM_HOP_TICKS = 16
+  PULSE_TICKS = 90
 
   attr_reader :game, :mode, :selected, :cursor, :message
 
@@ -751,6 +1160,15 @@ class Checkers < App
     @search_ticker = nil
     @search_pid = 0
     @closed = false
+    @last_from = -1
+    @last_to = -1
+    @anim = nil
+    @anim_from = -1
+    @anim_to = -1
+    @anim_captured = -1
+    @anim_progress = 0.0
+    @last_tick = -1
+    @pulse = 0
   end
 
   def searching? = @searching
@@ -772,11 +1190,15 @@ class Checkers < App
 
   def new_game
     cancel_search
+    cancel_animation
     @generation += 1
     @game = CheckersState.new
     @selected = -1
     @cursor = 20
     @message = ''
+    @last_from = -1
+    @last_to = -1
+    @pulse = 0
     invalidate
   end
 
@@ -784,12 +1206,16 @@ class Checkers < App
     return if @mode == mode
 
     cancel_search
+    cancel_animation
     @generation += 1
     @mode = mode
     @game = CheckersState.new
     @selected = -1
     @cursor = 20
     @message = ''
+    @last_from = -1
+    @last_to = -1
+    @pulse = 0
     invalidate
   end
 
@@ -866,6 +1292,9 @@ class Checkers < App
 
     @message = ''
     @cursor = to
+    @last_from = from
+    @last_to = to
+    start_animation([from, to], @game.board[to])
     if result.can_continue_jump
       @selected = @game.must_continue_from
     else
@@ -874,6 +1303,25 @@ class Checkers < App
     end
     invalidate
     result
+  end
+
+  def start_animation(path, piece)
+    return if path.size < 2
+
+    captures = CheckersAnimation.captures_for(path)
+    @anim = CheckersAnimation.new(path, captures, piece, Port.ticks, ANIM_HOP_TICKS)
+    @anim_from = path[0]
+    @anim_to = path[1]
+    @anim_captured = captures[0]
+    @anim_progress = 0.0
+  end
+
+  def cancel_animation
+    @anim = nil
+    @anim_from = -1
+    @anim_to = -1
+    @anim_captured = -1
+    @anim_progress = 0.0
   end
 
   def own_piece?(square)
@@ -943,7 +1391,13 @@ class Checkers < App
     @game = copy
     @selected = -1
     @message = ''
-    @cursor = record.hops[record.hop_len - 1] if record.hop_len > 1
+    if record.hop_len > 1
+      path = record.path
+      @last_from = path[-2]
+      @last_to = path[-1]
+      @cursor = @last_to
+      start_animation(path, @game.board[@last_to])
+    end
     invalidate
   end
 
@@ -963,10 +1417,46 @@ class Checkers < App
     @closed = true
     @generation += 1
     cancel_search
+    cancel_animation
   end
 
   def resized(_width, _height)
     invalidate
+  end
+
+  def tick
+    return if @closed
+
+    now = Port.ticks
+    return if now == @last_tick
+
+    @last_tick = now
+    changed = !@anim.nil?
+    update_animation(now) if @anim
+    pulse = capture_notice? ? pulse_value(now) : 0
+    if pulse != @pulse
+      @pulse = pulse
+      changed = true
+    end
+    invalidate if changed
+  end
+
+  def update_animation(now)
+    if @anim.done?(now)
+      cancel_animation
+    else
+      @anim_from = @anim.from_at(now)
+      @anim_to = @anim.to_at(now)
+      @anim_captured = @anim.captured_at(now)
+      @anim_progress = @anim.progress_at(now)
+    end
+  end
+
+  def pulse_value(now)
+    phase = now % PULSE_TICKS
+    half = PULSE_TICKS / 2
+    wave = phase < half ? phase : PULSE_TICKS - phase
+    45 + ((wave * 55) / half)
   end
 
   def key(event)
@@ -1107,184 +1597,5 @@ class Checkers < App
       index += 1
     end
     -1
-  end
-
-  # ---- drawing ----
-
-  def draw(canvas)
-    canvas.clear(Theme::WINDOW)
-    draw_header(canvas)
-    draw_board(canvas)
-    draw_footer(canvas)
-  end
-
-  def status_text
-    return result_text if over?
-    return @message unless @message.empty?
-    return 'Computer is thinking…' if @searching
-    return 'Continue the jump with the selected piece.' if @game.must_continue_from
-    return 'A capture is required.' if capture_required?
-
-    "#{turn_name(@game.turn)} to move"
-  end
-
-  def result_text
-    case @game.winner
-    when CheckersState::PLAYER_RED then 'Red wins!'
-    when CheckersState::PLAYER_BLACK then 'Black wins!'
-    else 'Draw — 80 moves without progress.'
-    end
-  end
-
-  def turn_name(player)
-    return player == HUMAN_PLAYER ? 'Red' : 'Black' unless computer_mode?
-
-    player == HUMAN_PLAYER ? 'Red (you)' : 'Black (computer)'
-  end
-
-  def status_color
-    return Theme::GREEN if over? && @game.winner == CheckersState::PLAYER_RED
-    return Theme::ORANGE if over? && @game.winner == CheckersState::PLAYER_BLACK
-    return Theme::DIM if over?
-    return Theme::YELLOW unless @message.empty?
-    return Theme::YELLOW if @game.must_continue_from || capture_required?
-
-    Theme::TEXT
-  end
-
-  def mode_text
-    return 'Two players' unless computer_mode?
-
-    "Computer (#{CheckersAI.label(DIFFICULTY)})"
-  end
-
-  def draw_header(canvas)
-    room = width - (2 * margin)
-    if compact?
-      draw_centered_fit(canvas, 7, status_text, status_color, Gfx::UI, room)
-    else
-      draw_centered_fit(canvas, 10, status_text, status_color, Gfx::TITLE, room)
-      red, black = @game.piece_counts
-      sub = "Red #{red}  •  Black #{black}  •  #{mode_text}"
-      draw_centered_fit(canvas, 42, sub, Theme::DIM, Gfx::SMALL, room)
-    end
-  end
-
-  def draw_centered_fit(canvas, y, text, color, font, room)
-    fitted = UI.ellipsis(canvas, text, room, font)
-    w = canvas.text_w(fitted, font)
-    canvas.text((width - w) / 2, y, fitted, color, font)
-  end
-
-  def draw_board(canvas)
-    background = [grid_left - 3, grid_top - 3, grid_side + 6, grid_side + 6]
-    canvas.rrect(background[0], background[1], background[2], background[3], 10, Theme::FIELD)
-    canvas.rrect_line(background[0], background[1], background[2], background[3], 10, Theme::BORDER)
-
-    destinations = @selected >= 0 ? legal_destinations(@selected) : []
-    square = 0
-    while square < 32
-      draw_square(canvas, square, destinations)
-      square += 1
-    end
-    return unless @selected >= 0 && !destinations.empty?
-
-    destinations.each { |dest| draw_destination_hint(canvas, dest) }
-  end
-
-  def draw_square(canvas, square, destinations)
-    x, y = cell_center(square)
-    color = Theme::PANEL
-    color = Gfx.mix(color, Theme::BLUE, 0.25) if square == @selected
-    if destinations.include?(square)
-      color = Gfx.mix(color, Theme::GREEN, square == @hot_square ? 0.55 : 0.35)
-    elsif square == @hot_square && selectable_square?(square)
-      color = Gfx.mix(color, 0xFFFFFFFF, 0.10)
-    end
-    canvas.fill(x, y, cell_size, cell_size, color)
-    return unless cell_size >= 6
-
-    draw_piece(canvas, square, x, y)
-    draw_cursor_ring(canvas, x, y) if square == @cursor && !over? && cell_size > 10
-  end
-
-  def selectable_square?(square)
-    CheckersState.player_piece?(@game.board[square], @game.turn) && !moves_from(square).empty?
-  end
-
-  def draw_piece(canvas, square, x, y)
-    piece = @game.board[square]
-    return if piece == CheckersState::EMPTY
-
-    cx = x + (cell_size / 2)
-    cy = y + (cell_size / 2)
-    radius = [(cell_size * 36) / 100, 2].max
-    if square == @selected
-      ring = [(cell_size / 12), 2].max
-      canvas.circle(cx, cy, radius + ring, Theme::BLUE)
-    end
-    if CheckersState.red?(piece)
-      canvas.circle(cx, cy, radius, RED_RIM)
-      canvas.circle(cx, cy, [radius - 2, 1].max, RED_DISC)
-    else
-      canvas.circle(cx, cy, radius, BLACK_RIM)
-      canvas.circle(cx, cy, [radius - 2, 1].max, BLACK_DISC)
-    end
-    draw_king_mark(canvas, x, y, cx, cy) if CheckersState.king?(piece)
-  end
-
-  def draw_king_mark(canvas, x, y, cx, cy)
-    if cell_size < 14
-      canvas.circle(cx, cy, [cell_size / 8, 1].max, Theme::YELLOW)
-    else
-      font = if cell_size >= 38
-               Gfx::TITLE
-             elsif cell_size >= 22
-               Gfx::BOLD
-             else
-               Gfx::SMALL
-             end
-      canvas.text_center(x, y, cell_size, cell_size, '★', Theme::YELLOW, font)
-    end
-  end
-
-  def draw_cursor_ring(canvas, x, y)
-    radius = [cell_size / 6, 2].max
-    UI.focus_ring(canvas, x + 1, y + 1, cell_size - 2, cell_size - 2, radius)
-  end
-
-  def draw_destination_hint(canvas, square)
-    return if cell_size < 6
-
-    x, y = cell_center(square)
-    cx = x + (cell_size / 2)
-    cy = y + (cell_size / 2)
-    radius = [(cell_size / 9), 2].max
-    canvas.circle(cx, cy, radius, Theme::GREEN)
-  end
-
-  def draw_footer(canvas)
-    labels = compact? ? COMPACT_LABELS : BUTTON_LABELS
-    labels.each_with_index do |label, index|
-      x, y, w, h = button_rect(index)
-      primary = button_primary?(index)
-      canvas.button(x, y, w, h, label, hot: @hot_button == index, primary: primary)
-    end
-    draw_hint(canvas) unless compact?
-  end
-
-  def button_primary?(index)
-    return over? if index == NEW_BUTTON
-    return @mode == MODE_TWO_PLAYERS if index == TWO_BUTTON
-
-    @mode == MODE_COMPUTER
-  end
-
-  def draw_hint(canvas)
-    hint = 'Arrows move  •  Enter select/move  •  N new game  •  M mode  •  Esc clear'
-    room = width - (2 * margin)
-    fitted = UI.ellipsis(canvas, hint, room, Gfx::SMALL)
-    w = canvas.text_w(fitted, Gfx::SMALL)
-    canvas.text((width - w) / 2, height - 22, fitted, Theme::DIM, Gfx::SMALL)
   end
 end
