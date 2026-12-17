@@ -55,10 +55,17 @@ module RubyOS
     @sink = app
   end
 
-  # the compiled apps, then the live apps the user installed
-  def self.app_names = InstalledApps.names
+  # every app that can be launched (including games behind Lodolite Games)
+  def self.all_app_names = InstalledApps.names
+
+  # the compiled apps, then the live apps the user installed; the games in the
+  # Lodolite Games launcher are left out of the top-level menu and desktop
+  def self.app_names
+    InstalledApps.names.reject { |name| Apps::GROUPED_IN_LAUNCHER.include?(name) }
+  end
+
   # the same without Welcome, which is in the start menu only
-  def self.desktop_names = InstalledApps.names.reject { |name| name == 'Welcome' }
+  def self.desktop_names = app_names.reject { |name| name == 'Welcome' }
 
   # one instance of each app, for its icon and title
   def self.sample(name)

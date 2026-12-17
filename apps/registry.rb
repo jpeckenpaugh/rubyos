@@ -23,6 +23,7 @@ require_relative 'rock_paper_scissors'
 require_relative 'ruby_run'
 require_relative 'tic_tac_toe'
 require_relative 'byte_y_mice'
+require_relative 'lodolite_games'
 require_relative 'weather_report'
 require_relative 'weather_icon'
 require_relative 'weather'
@@ -46,8 +47,9 @@ module Apps
   # "System Monitor", not "Monitor": Spinel takes the bare name for Ruby's Monitor class
   NAMES = ['Terminal', 'Code', 'Files', 'Music', 'Calculator', 'System Monitor', 'Clock', 'Paint',
            'Notes', 'Gem Miner', 'Chess', 'Checkers', 'Color Cube', 'Theseus', 'Rock Paper Scissors',
-           'Ruby Run', 'Tic-Tac-Toe', 'Byte-Y-Mice', 'Weather', 'Wire', 'Race', 'X-ray', 'Settings',
-           'About', 'Welcome'].freeze
+           'Ruby Run', 'Lodolite Games', 'Tic-Tac-Toe', 'Byte-Y-Mice', 'Weather', 'Wire', 'Race',
+           'X-ray', 'Settings', 'About', 'Welcome'].freeze
+  GROUPED_IN_LAUNCHER = LodoliteGames::GAME_NAMES
 
   def self.make(name)
     case name
@@ -73,6 +75,7 @@ module Apps
     when 'Theseus' then Theseus.new
     when 'Rock Paper Scissors' then RockPaperScissors.new
     when 'Ruby Run' then RubyRun.new
+    when 'Lodolite Games' then LodoliteGames.new
     when 'Tic-Tac-Toe' then TicTacToe.new
     when 'Byte-Y-Mice' then ByteYMice.new
     when 'Weather' then Weather.new

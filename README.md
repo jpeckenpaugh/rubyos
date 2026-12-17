@@ -30,14 +30,8 @@ mouse pointer. Double-click an icon or use the start menu.
 | Paint | Brush, line, rectangle, ellipse, text, flood fill, eraser, undo, a color mixer; saves to Files |
 | Notes | Sticky notes: a list with search on the left, the note on the right; saved by itself as `note-N` files |
 | Gem Miner | A game: dig out the rock without striking a hidden ruby. Three sizes, mouse or keyboard, best times |
-| Chess | A game: full-rules 8×8 chess for two local players or a computer opponent (alpha-beta, depth 2); click or keyboard, with castling, en passant and promotion |
-| Checkers | A game: English Draughts against the computer or a friend, with mandatory captures, multi-jump chains and keyboard play |
-| Color Cube | A game: a 3×3×3 colour cube shown as an unfolded net; all 18 face turns, keyboard and mouse controls, deterministic seeded scrambles and move history |
-| Theseus | Claude Shannon's maze-solving mouse: edit the 5×5 maze, step or run the relay-memory explorer, and trace the learned route |
-| Rock Paper Scissors | A game: a deterministic five-round match against a seeded opponent ported from ldlt-umpire: click or press `R`, `P`, `S`, or `N` for a new match |
 | Ruby Run | A game: a string of rubies that grows with every gem it picks up and must not run into itself or the wall |
-| Byte-Y-Mice | A game: a tick-driven maze-chase engine; eat the crumbs and cheese while cats, dogs, squirrels, snakes, hawks and owls roam, using shield, speed and jumpy-boots power-ups. Arrow/WASD move, Space/J jump, . wait, N new game |
-| Tic-Tac-Toe | A local two-player, best-of-three match ported from ldlt-ttt: click or use arrow keys and Enter; `N` starts the next round, `R` a new match |
+| Lodolite Games | Launcher for the seven deterministic game engines ported from ldlt-games: Chess, Checkers, Color Cube, Theseus, Rock Paper Scissors, Tic-Tac-Toe and Byte-Y-Mice |
 | Weather | The weather of a place, fetched from wttr.in over RubyOS's own network card driver and TCP/IP stack, with pictures drawn in Ruby ([docs/NETWORK.md](docs/NETWORK.md)) |
 | Wire | A packet inspector: every Ethernet frame the network stack sends or receives, live, with the time, the direction, the protocol and a line in words (“Who has 10.0.2.2? Tell 10.0.2.15”); a click shows the decoded headers, whether each checksum is right, and the bytes. Filters by protocol, port, address and direction ([docs/NETWORK.md](docs/NETWORK.md#watching-the-packets)) |
 | Race | One Ruby file, run twice side by side: compiled into the kernel by Spinel, and the same text interpreted by Fluxpinel, with the time of each and how many times faster the compiled code was ([The race](#the-race)) |

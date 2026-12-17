@@ -780,6 +780,6 @@ class CheckersWiringTest < Minitest::Test
     assert_includes registry, "'Checkers'"
     assert_includes registry, "when 'Checkers' then Checkers.new"
     readme = File.read(File.expand_path('../README.md', __dir__))
-    assert_includes readme, '| Checkers |'
+    assert_includes readme, '| Lodolite Games |'
   end
 end

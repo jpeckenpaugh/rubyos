@@ -685,6 +685,6 @@ class TheseusAppTest < Minitest::Test
     assert_includes registry, "'Theseus'"
     assert_includes registry, "when 'Theseus' then Theseus.new"
     readme = File.read(File.join(root, 'README.md'))
-    assert_includes readme, '| Theseus |'
+    assert_includes readme, '| Lodolite Games |'
   end
 end
