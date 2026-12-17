@@ -83,7 +83,7 @@ class RubyFSTest < Minitest::Test
   def test_a_blank_disk_is_formatted_and_gets_the_default_files
     store = boot
     assert store.persistent?
-    assert_equal %w[add.wasm counter.wasm hello.rb motd todo ttt.wasm], store.names
+    assert_equal %w[add.wasm checkers.wasm counter.wasm hello.rb motd todo ttt.wasm], store.names
     assert_includes toasts.join, 'New disk formatted'
     assert_equal 'RubyOSFS', @disk.bytes[0, 8].pack('C*')
   end
@@ -95,7 +95,7 @@ class RubyFSTest < Minitest::Test
     store['motd'] = 'changed'
     store.flush
     again = boot
-    assert_equal %w[add.wasm counter.wasm hello.rb motd note ttt.wasm], again.names
+    assert_equal %w[add.wasm checkers.wasm counter.wasm hello.rb motd note ttt.wasm], again.names
     assert_equal 'hello', again['note']
     assert_equal 'changed', again['motd']
     assert_equal FileStore::HELLO, again['hello.rb']
@@ -185,7 +185,7 @@ class RubyFSTest < Minitest::Test
     store.delete('old')
     store.flush
     again = boot
-    assert_equal %w[add.wasm counter.wasm hello.rb motd new todo ttt.wasm], again.names
+    assert_equal %w[add.wasm checkers.wasm counter.wasm hello.rb motd new todo ttt.wasm], again.names
     assert_equal store['new'], again['new']
   end
 
@@ -222,7 +222,7 @@ class RubyFSTest < Minitest::Test
     @disk.bytes[511] = 0xAA
     store = boot
     refute store.persistent?
-    assert_equal %w[add.wasm counter.wasm hello.rb motd todo ttt.wasm], store.names
+    assert_equal %w[add.wasm checkers.wasm counter.wasm hello.rb motd todo ttt.wasm], store.names
     store['note'] = 'in memory'
     store.flush
     assert_equal 0, @disk.writes
@@ -309,7 +309,7 @@ class RubyFSTest < Minitest::Test
     store['note'] = 'mine'
     assert_match(/On disk/, store.format_disk)
     store.flush
-    assert_equal %w[add.wasm counter.wasm hello.rb motd note todo ttt.wasm], boot.names
+    assert_equal %w[add.wasm checkers.wasm counter.wasm hello.rb motd note todo ttt.wasm], boot.names
   end
 
   def test_a_volume_smaller_than_the_disk_and_a_disk_too_small

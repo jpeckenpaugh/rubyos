@@ -1,6 +1,7 @@
 # A tiny WebAssembly interpreter for RubyOS. It loads the no_std Rust
-# appliances add.wasm, counter.wasm and ttt.wasm (a best-of-one ldlt-ttt
-# match) and runs their exported functions on Ruby Integers:
+# appliances add.wasm, counter.wasm, ttt.wasm (a best-of-one ldlt-ttt match)
+# and checkers.wasm (an ldlt-checkers game and AI) and runs their exported
+# functions on Ruby Integers:
 #
 #   m = Wasm.load('ttt.wasm')
 #   m.call('place', 4) # => 0, legal
@@ -46,6 +47,7 @@ class Wasm
   OP_GLOBAL_SET = 0x24
   OP_I32_LOAD = 0x28
   OP_I64_LOAD = 0x29
+  OP_I32_LOAD8_S = 0x2C
   OP_I32_LOAD8_U = 0x2D
   OP_I32_LOAD16_U = 0x2F
   OP_I32_STORE = 0x36
@@ -57,31 +59,42 @@ class Wasm
   OP_I32_EQZ = 0x45
   OP_I32_EQ = 0x46
   OP_I32_NE = 0x47
+  OP_I32_LT_S = 0x48
   OP_I32_LT_U = 0x49
+  OP_I32_GT_S = 0x4A
   OP_I32_GT_U = 0x4B
+  OP_I32_LE_S = 0x4C
   OP_I32_LE_U = 0x4D
+  OP_I32_GE_S = 0x4E
   OP_I32_GE_U = 0x4F
   OP_I32_ADD = 0x6A
   OP_I32_SUB = 0x6B
   OP_I32_MUL = 0x6C
+  OP_I32_REM_U = 0x70
   OP_I32_AND = 0x71
   OP_I32_OR = 0x72
   OP_I32_XOR = 0x73
   OP_I32_SHL = 0x74
+  OP_I32_SHR_S = 0x75
   OP_I32_SHR_U = 0x76
+  OP_I32_ROTL = 0x77
+  OP_MISC_PREFIX = 0xFC
+  OP_MEMORY_COPY = 10
 
   NO_OPERAND_OPS = [
     OP_UNREACHABLE, OP_RETURN, OP_SELECT, OP_I32_EQZ, OP_I32_EQ, OP_I32_NE,
-    OP_I32_LT_U, OP_I32_GT_U, OP_I32_LE_U, OP_I32_GE_U, OP_I32_ADD, OP_I32_SUB,
-    OP_I32_MUL, OP_I32_AND, OP_I32_OR, OP_I32_XOR, OP_I32_SHL, OP_I32_SHR_U
+    OP_I32_LT_S, OP_I32_LT_U, OP_I32_GT_S, OP_I32_GT_U, OP_I32_LE_S, OP_I32_LE_U,
+    OP_I32_GE_S, OP_I32_GE_U, OP_I32_ADD, OP_I32_SUB, OP_I32_MUL, OP_I32_REM_U,
+    OP_I32_AND, OP_I32_OR, OP_I32_XOR, OP_I32_SHL, OP_I32_SHR_S, OP_I32_SHR_U,
+    OP_I32_ROTL
   ].freeze
   INDEX_OPS = [
     OP_BR, OP_BR_IF, OP_CALL, OP_LOCAL_GET, OP_LOCAL_SET, OP_LOCAL_TEE,
     OP_GLOBAL_GET, OP_GLOBAL_SET
   ].freeze
   MEMORY_OPS = [
-    OP_I32_LOAD, OP_I64_LOAD, OP_I32_LOAD8_U, OP_I32_LOAD16_U, OP_I32_STORE,
-    OP_I64_STORE, OP_I32_STORE8, OP_I32_STORE16
+    OP_I32_LOAD, OP_I64_LOAD, OP_I32_LOAD8_S, OP_I32_LOAD8_U, OP_I32_LOAD16_U,
+    OP_I32_STORE, OP_I64_STORE, OP_I32_STORE8, OP_I32_STORE16
   ].freeze
 
   PAGE_BYTES = 65_536
@@ -182,18 +195,19 @@ class Wasm
 
   # One decoded function body: its declared locals, opcodes and operands.
   class Code
-    attr_reader :extra_locals, :ops, :operands, :tables
+    attr_reader :extra_locals, :ops, :operands, :tables, :block_results
 
-    def initialize(extra_locals, ops, operands, tables)
+    def initialize(extra_locals, ops, operands, tables, block_results)
       @extra_locals = extra_locals
       @ops = ops
       @operands = operands
       @tables = tables
+      @block_results = block_results
     end
   end
 
   class Function
-    attr_reader :param_count, :result_count, :extra_locals, :ops, :operands, :tables
+    attr_reader :param_count, :result_count, :extra_locals, :ops, :operands, :tables, :block_results
 
     def initialize(param_count, result_count, code)
       @param_count = param_count
@@ -202,6 +216,7 @@ class Wasm
       @ops = code.ops
       @operands = code.operands
       @tables = code.tables
+      @block_results = code.block_results
     end
   end
 
@@ -390,16 +405,18 @@ class Wasm
     ops = []
     operands = []
     tables = []
-    parse_instructions(reader, ops, operands, tables, [])
-    Code.new(extra_locals, ops, operands, tables)
+    block_results = []
+    parse_instructions(reader, ops, operands, tables, block_results, [])
+    Code.new(extra_locals, ops, operands, tables, block_results)
   end
 
-  def parse_instructions(reader, ops, operands, tables, blocks)
+  def parse_instructions(reader, ops, operands, tables, block_results, blocks)
     loop do
       op = reader.byte
       if op == OP_END
         ops << op
         operands << 0
+        block_results << 0
         if blocks.empty?
           raise Error, 'code after function end' unless reader.done?
 
@@ -407,14 +424,22 @@ class Wasm
         end
         operands[blocks.pop] = ops.size - 1
       elsif [OP_BLOCK, OP_LOOP].include?(op)
-        raise Error, 'only empty block types are supported' unless reader.byte == EMPTY_BLOCK
-
+        block_type = reader.byte
+        arity = if block_type == EMPTY_BLOCK
+                  0
+                elsif block_type == TYPE_I32
+                  1
+                else
+                  raise Error, format('unsupported block type 0x%02X', block_type)
+                end
         ops << op
         operands << 0
+        block_results << arity
         blocks << (ops.size - 1)
       else
         ops << op
         operands << instruction_operand(reader, op, tables)
+        block_results << 0
       end
     end
   end
@@ -435,6 +460,16 @@ class Wasm
       targets << reader.u32
       tables << targets
       return tables.size - 1
+    end
+    if opcode == OP_MISC_PREFIX
+      sub = reader.u32
+      raise Error, "unsupported instruction 0xFC #{sub}" unless sub == OP_MEMORY_COPY
+
+      destination_memory = reader.u32
+      source_memory = reader.u32
+      raise Error, 'only memory 0 is supported' unless destination_memory == 0 && source_memory == 0
+
+      return sub
     end
     raise Error, format('unsupported instruction 0x%02X', opcode)
   end

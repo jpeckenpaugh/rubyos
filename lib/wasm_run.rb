@@ -5,18 +5,20 @@ class Wasm
   LABEL_BLOCK = 0
   LABEL_LOOP = 1
   COMPARE_OPS = [
-    OP_I32_EQZ, OP_I32_EQ, OP_I32_NE, OP_I32_LT_U, OP_I32_GT_U, OP_I32_LE_U, OP_I32_GE_U
+    OP_I32_EQZ, OP_I32_EQ, OP_I32_NE, OP_I32_LT_S, OP_I32_LT_U, OP_I32_GT_S,
+    OP_I32_GT_U, OP_I32_LE_S, OP_I32_LE_U, OP_I32_GE_S, OP_I32_GE_U
   ].freeze
   HIGH_BYTE = 0x0100_0000_0000_0000
 
   class Label
-    attr_reader :kind, :start_pc, :end_pc, :height
+    attr_reader :kind, :start_pc, :end_pc, :height, :arity
 
-    def initialize(kind, start_pc, end_pc, height)
+    def initialize(kind, start_pc, end_pc, height, arity)
       @kind = kind
       @start_pc = start_pc
       @end_pc = end_pc
       @height = height
+      @arity = arity
     end
 
     def loop? = @kind == LABEL_LOOP
@@ -67,7 +69,8 @@ class Wasm
     case opcode
     when OP_BLOCK, OP_LOOP
       kind = opcode == OP_LOOP ? LABEL_LOOP : LABEL_BLOCK
-      labels << Label.new(kind, pos - 1, operand, stack.size)
+      arity = function.block_results[pos - 1]
+      labels << Label.new(kind, pos - 1, operand, stack.size, arity)
       pos
     when OP_END
       if labels.empty?
@@ -96,7 +99,11 @@ class Wasm
     target = labels[index]
     keep = target.loop? ? index + 1 : index
     labels.pop while labels.size > keep
+    arity = target.loop? ? 0 : target.arity
+    values = []
+    arity.times { values.unshift(pop_stack(stack)) }
     stack.pop while stack.size > target.height
+    values.each { |value| stack << value }
     target.loop? ? target.start_pc + 1 : target.end_pc + 1
   end
 
@@ -127,13 +134,43 @@ class Wasm
     when OP_CALL then call_function(operand, stack)
     when OP_SELECT then select_value(stack)
     when OP_UNREACHABLE then raise Error, 'unreachable instruction executed'
-    when OP_I32_EQZ, OP_I32_EQ, OP_I32_NE, OP_I32_LT_U, OP_I32_GT_U, OP_I32_LE_U, OP_I32_GE_U
+    when OP_I32_EQZ, OP_I32_EQ, OP_I32_NE, OP_I32_LT_S, OP_I32_LT_U, OP_I32_GT_S,
+         OP_I32_GT_U, OP_I32_LE_S, OP_I32_LE_U, OP_I32_GE_S, OP_I32_GE_U
       execute_compare(opcode, stack)
+    when OP_MISC_PREFIX
+      execute_misc(operand, stack)
     else
       if MEMORY_OPS.include?(opcode)
         execute_memory(opcode, operand, stack)
       else
         execute_i32_op(opcode, stack)
+      end
+    end
+  end
+
+  def execute_misc(subopcode, stack)
+    raise Error, "unsupported instruction 0xFC #{subopcode}" unless subopcode == OP_MEMORY_COPY
+    raise Error, 'stack underflow' if stack.size < 3
+
+    length = stack.pop & I32_MASK
+    source = stack.pop & I32_MASK
+    destination = stack.pop & I32_MASK
+    size = @memory.bytesize
+    if source + length > size || destination + length > size
+      raise Error, "memory access out of bounds at #{destination} or #{source}"
+    end
+
+    if destination <= source
+      index = 0
+      while index < length
+        @memory.setbyte(destination + index, @memory.getbyte(source + index))
+        index += 1
+      end
+    else
+      index = length
+      while index > 0
+        index -= 1
+        @memory.setbyte(destination + index, @memory.getbyte(source + index))
       end
     end
   end
@@ -149,9 +186,13 @@ class Wasm
     result = case opcode
              when OP_I32_EQ then a == b
              when OP_I32_NE then a != b
+             when OP_I32_LT_S then wrap_i32(a) < wrap_i32(b)
              when OP_I32_LT_U then a < b
+             when OP_I32_GT_S then wrap_i32(a) > wrap_i32(b)
              when OP_I32_GT_U then a > b
+             when OP_I32_LE_S then wrap_i32(a) <= wrap_i32(b)
              when OP_I32_LE_U then a <= b
+             when OP_I32_GE_S then wrap_i32(a) >= wrap_i32(b)
              else a >= b
              end
     stack << (result ? 1 : 0)
@@ -163,11 +204,22 @@ class Wasm
     when OP_I32_ADD then stack << wrap_i32(left + right)
     when OP_I32_SUB then stack << wrap_i32(left - right)
     when OP_I32_MUL then stack << wrap_i32(left * right)
+    when OP_I32_REM_U
+      divisor = right & I32_MASK
+      raise Error, 'integer divide by zero' if divisor == 0
+
+      stack << wrap_i32((left & I32_MASK) % divisor)
     when OP_I32_AND then stack << wrap_i32(left & right)
     when OP_I32_OR then stack << wrap_i32(left | right)
     when OP_I32_XOR then stack << wrap_i32(left ^ right)
     when OP_I32_SHL then stack << wrap_i32(left << (right & 31))
+    when OP_I32_SHR_S then stack << wrap_i32(wrap_i32(left) >> (right & 31))
     when OP_I32_SHR_U then stack << wrap_i32((left & I32_MASK) >> (right & 31))
+    when OP_I32_ROTL
+      bits = left & I32_MASK
+      shift = right & 31
+      shifted = shift == 0 ? bits : ((bits << shift) | (bits >> (32 - shift))) & I32_MASK
+      stack << wrap_i32(shifted)
     else raise Error, "unsupported instruction #{opcode}"
     end
   end
@@ -184,6 +236,9 @@ class Wasm
   def execute_memory(opcode, offset, stack)
     case opcode
     when OP_I32_LOAD then stack << wrap_i32(read_unsigned(stack, offset, 4))
+    when OP_I32_LOAD8_S
+      value = read_unsigned(stack, offset, 1)
+      stack << (value >= 0x80 ? value - 0x100 : value)
     when OP_I32_LOAD8_U then stack << read_unsigned(stack, offset, 1)
     when OP_I32_LOAD16_U then stack << read_unsigned(stack, offset, 2)
     when OP_I64_LOAD then stack << read_i64(stack, offset)
