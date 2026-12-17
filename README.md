@@ -32,6 +32,7 @@ mouse pointer. Double-click an icon or use the start menu.
 | Gem Miner | A game: dig out the rock without striking a hidden ruby. Three sizes, mouse or keyboard, best times |
 | Chess | A game: full-rules 8×8 chess for two local players or a computer opponent (alpha-beta, depth 2); click or keyboard, with castling, en passant and promotion |
 | Checkers | A game: English Draughts against the computer or a friend, with mandatory captures, multi-jump chains and keyboard play |
+| Color Cube | A game: a 3×3×3 colour cube shown as an unfolded net; all 18 face turns, keyboard and mouse controls, deterministic seeded scrambles and move history |
 | Theseus | Claude Shannon's maze-solving mouse: edit the 5×5 maze, step or run the relay-memory explorer, and trace the learned route |
 | Ruby Run | A game: a string of rubies that grows with every gem it picks up and must not run into itself or the wall |
 | Tic-Tac-Toe | A local two-player, best-of-three match ported from ldlt-ttt: click or use arrow keys and Enter; `N` starts the next round, `R` a new match |

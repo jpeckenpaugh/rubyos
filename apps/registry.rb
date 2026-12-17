@@ -15,10 +15,11 @@ require_relative 'clock'
 require_relative 'paint'
 require_relative 'notes'
 require_relative 'gem_miner'
-require_relative 'theseus'
 require_relative 'chess'
-require_relative 'ruby_run'
 require_relative 'checkers'
+require_relative 'color_cube'
+require_relative 'theseus'
+require_relative 'ruby_run'
 require_relative 'tic_tac_toe'
 require_relative 'weather_report'
 require_relative 'weather_icon'
@@ -42,8 +43,8 @@ require_relative 'welcome'
 module Apps
   # "System Monitor", not "Monitor": Spinel takes the bare name for Ruby's Monitor class
   NAMES = ['Terminal', 'Code', 'Files', 'Music', 'Calculator', 'System Monitor', 'Clock', 'Paint',
-           'Notes', 'Gem Miner', 'Ruby Run', 'Checkers', 'Theseus', 'Chess', 'Tic-Tac-Toe', 'Weather', 'Wire',
-           'Race', 'X-ray', 'Settings', 'About', 'Welcome'].freeze
+           'Notes', 'Gem Miner', 'Chess', 'Checkers', 'Color Cube', 'Theseus', 'Ruby Run', 'Tic-Tac-Toe',
+           'Weather', 'Wire', 'Race', 'X-ray', 'Settings', 'About', 'Welcome'].freeze
 
   def self.make(name)
     case name
@@ -57,23 +58,30 @@ module Apps
     when 'Paint' then Paint.new
     when 'Notes' then Notes.new
     when 'Gem Miner' then GemMiner.new
-    when 'Theseus' then Theseus.new
+    else make_games(name)
+    end
+  end
+
+  def self.make_games(name)
+    case name
     when 'Chess' then Chess.new
+    when 'Checkers' then Checkers.new
+    when 'Color Cube' then ColorCube.new
+    when 'Theseus' then Theseus.new
+    when 'Ruby Run' then RubyRun.new
+    when 'Tic-Tac-Toe' then TicTacToe.new
+    when 'Weather' then Weather.new
+    when 'Wire' then Wire.new
+    when 'Race' then Race.new
     else make_more(name)
     end
   end
 
   def self.make_more(name)
     case name
-    when 'Ruby Run' then RubyRun.new
-    when 'Checkers' then Checkers.new
-    when 'Tic-Tac-Toe' then TicTacToe.new
-    when 'Weather' then Weather.new
-    when 'Wire' then Wire.new
-    when 'Race' then Race.new
+    when 'X-ray' then Xray.new
     when 'Settings' then Settings.new
     when 'About' then About.new
-    when 'X-ray' then Xray.new
     when 'Welcome' then Welcome.new
     end
   end
