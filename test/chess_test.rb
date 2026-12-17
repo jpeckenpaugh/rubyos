@@ -21,15 +21,188 @@ module UI
   end
 end
 
+module Port
+  def self.ticks = @ticks || 0
+
+  def self.ticks=(value)
+    @ticks = value
+  end
+end
+
+module Gfx
+  def self.alpha(color, alpha) = (color & 0xFFFFFF) | (alpha << 24)
+end
+
+class ChessRecordingCanvas
+  attr_reader :calls
+
+  def initialize
+    @calls = []
+  end
+
+  def circle(cx, cy, radius, color) = @calls << [:circle, cx, cy, radius, color]
+  def rrect(x, y, w, h, radius, color) = @calls << [:rrect, x, y, w, h, radius, color]
+  def tri(x0, y0, x1, y1, x2, y2, color) = @calls << [:tri, x0, y0, x1, y1, x2, y2, color]
+  def line(x0, y0, x1, y1, color) = @calls << [:line, x0, y0, x1, y1, color]
+end
+
 require_relative '../apps/chess'
 
+module ChessVisualTests
+  S = ChessState
+
+  def test_animation_easing_and_completion
+    anim = ChessAnimation.new(ChessMove.new(12, 20), white(S::PIECE_PAWN),
+                              -1, S::EMPTY, -1, -1, S::EMPTY, 100)
+    assert_equal 0, anim.eased(100)
+    assert_operator anim.eased(104), :>, 90
+    assert_operator anim.eased(109), :>, 128
+    assert_operator anim.eased(109), :<, 256
+    assert_equal 256, anim.eased(118)
+    assert_equal 256, anim.eased(300)
+    refute anim.done?(117)
+    assert anim.done?(118)
+  end
+
+  def test_app_move_animation_and_last_move_lifecycle
+    app = Chess.new
+    Port.ticks = 50
+    app.click_square(12)
+    app.click_square(20)
+    anim = app.animation
+    refute_nil anim
+    assert_equal [12, 20], [anim.move.from, anim.move.to]
+    assert_equal white(S::PIECE_PAWN), anim.piece
+    assert_equal white(S::PIECE_PAWN), app.state.board[20] # rules apply at once
+    assert_equal [12, 20], [app.last_move.from, app.last_move.to]
+    assert_equal 0, anim.eased(Port.ticks)
+    Port.ticks = 59
+    app.tick
+    refute_nil app.animation
+    Port.ticks = 68
+    app.tick
+    assert_nil app.animation
+    assert_equal white(S::PIECE_PAWN), app.state.board[20]
+  end
+
+  def test_app_animation_metadata_for_capture_castling_and_promotion
+    app = Chess.new
+    capture_state = make_state({ 4 => white(S::PIECE_KING), 60 => black(S::PIECE_KING),
+                                 12 => white(S::PIECE_PAWN), 21 => black(S::PIECE_PAWN) })
+    app.instance_variable_set(:@state, capture_state)
+    app.refresh_legal_moves
+    app.click_square(12)
+    app.click_square(21)
+    anim = app.animation
+    refute_nil anim
+    assert_equal 21, anim.captured_square
+    assert_equal black(S::PIECE_PAWN), anim.captured_piece
+
+    castle_state = make_state({ 4 => white(S::PIECE_KING), 60 => black(S::PIECE_KING),
+                                7 => white(S::PIECE_ROOK) },
+                              S::COLOR_WHITE, castling: S::CASTLE_WHITE_KINGSIDE)
+    app.instance_variable_set(:@state, castle_state)
+    app.refresh_legal_moves
+    app.click_square(4)
+    app.click_square(6)
+    anim = app.animation
+    refute_nil anim
+    assert_equal [7, 5], [anim.rook_from, anim.rook_to]
+    assert_equal white(S::PIECE_ROOK), anim.rook_piece
+
+    promo_state = make_state({ 4 => white(S::PIECE_KING), 60 => black(S::PIECE_KING),
+                               48 => white(S::PIECE_PAWN) })
+    app.instance_variable_set(:@state, promo_state)
+    app.refresh_legal_moves
+    app.click_square(48)
+    app.click_square(56)
+    app.key(move_key('q', 'q'))
+    anim = app.animation
+    refute_nil anim
+    assert_equal white(S::PIECE_PAWN), anim.piece
+    assert_equal 56, anim.move.to
+    assert_equal white(S::PIECE_QUEEN), app.state.board[56]
+  end
+
+  def test_app_animation_cancels_on_new_game_mode_switch_and_close
+    app = Chess.new
+    app.click_square(12)
+    app.click_square(20)
+    refute_nil app.animation
+    app.new_game
+    assert_nil app.animation
+    assert_nil app.last_move
+
+    app.click_square(12)
+    app.click_square(20)
+    refute_nil app.animation
+    app.toggle_mode
+    assert_nil app.animation
+
+    closing = Chess.new
+    closing.click_square(12)
+    closing.click_square(20)
+    refute_nil closing.animation
+    closing.closed
+    assert_nil closing.animation
+  end
+
+  def test_app_computer_move_starts_animation
+    app = Chess.new
+    app.click_square(12)
+    app.click_square(28)
+    app.toggle_mode
+    steps = 0
+    while app.thinking? && steps < 200
+      app.tick
+      steps += 1
+    end
+    refute app.thinking?
+    refute_nil app.animation
+    refute_nil app.last_move
+    assert_equal app.last_move.to, app.animation.move.to
+  end
+
+  def test_vector_pieces_draw_all_types_at_sizes_and_fade
+    kinds = [S::PIECE_PAWN, S::PIECE_KNIGHT, S::PIECE_BISHOP,
+             S::PIECE_ROOK, S::PIECE_QUEEN, S::PIECE_KING]
+    signatures = []
+    kinds.each do |kind|
+      [white(kind), black(kind)].each do |piece|
+        canvas = ChessRecordingCanvas.new
+        ChessPieces.draw(canvas, piece, 10, 20, 48)
+        assert_operator canvas.calls.size, :>=, 4
+        canvas.calls.each do |call|
+          assert call.drop(1).all?(Integer), "non-integer canvas argument in #{call.inspect}"
+        end
+        signatures << canvas.calls if S.white_piece?(piece)
+      end
+    end
+    assert_equal kinds.size, signatures.uniq.size
+
+    tiny = ChessRecordingCanvas.new
+    ChessPieces.draw(tiny, white(S::PIECE_KING), 0, 0, 7)
+    assert_equal 2, tiny.calls.size
+
+    faded = ChessRecordingCanvas.new
+    ChessPieces.draw(faded, black(S::PIECE_QUEEN), 0, 0, 40, 128)
+    assert_equal 128, faded.calls[0][-1] >> 24
+  end
+end
+
 class ChessTest < Minitest::Test
+  include ChessVisualTests
+
   S = ChessState
   KeyStub = Struct.new(:name, :char)
   MouseStub = Struct.new(:kind, :x, :y)
   WindowStub = Struct.new(:cw, :ch)
 
   # ---- helpers ----
+
+  def setup
+    Port.ticks = 0
+  end
 
   def white(type) = S::COLOR_WHITE | type
   def black(type) = S::COLOR_BLACK | type

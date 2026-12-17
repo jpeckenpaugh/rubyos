@@ -990,6 +990,42 @@ class ChessSearchSession
   end
 end
 
+# A short visual tween for one accepted move. The rules state has already
+# applied the move; this only says where the moving, captured and castling
+# pieces are drawn while the animation runs.
+class ChessAnimation
+  DURATION = 18 # Port.ticks (10 ms each): about 180 ms
+
+  attr_reader :move, :piece, :captured_square, :captured_piece,
+              :rook_from, :rook_to, :rook_piece, :started, :duration
+
+  def initialize(move, piece, captured_square, captured_piece, rook_from, rook_to, rook_piece, started)
+    @move = move
+    @piece = piece
+    @captured_square = captured_square
+    @captured_piece = captured_piece
+    @rook_from = rook_from
+    @rook_to = rook_to
+    @rook_piece = rook_piece
+    @started = started
+    @duration = DURATION
+  end
+
+  def elapsed(now) = now - @started
+
+  def done?(now) = elapsed(now) >= @duration
+
+  # Ease-out quadratic progress, scaled 0..256 for integer interpolation.
+  def eased(now)
+    spent = elapsed(now)
+    return 256 if spent >= @duration
+    return 0 if spent <= 0
+
+    left = 256 - ((spent * 256) / @duration)
+    256 - ((left * left) / 256)
+  end
+end
+
 # The RubyOS window: board presentation, mouse and keyboard selection, the
 # promotion chooser, mode switching and a non-blocking computer turn.
 class Chess < App
@@ -1012,7 +1048,8 @@ class Chess < App
   AI_STEP_BUDGET = 8
 
   attr_reader :state, :mode, :selected, :cursor, :promo_moves, :promo_index,
-              :legal_moves, :hot_cell, :hot_button, :hot_promo, :focus, :message
+              :legal_moves, :hot_cell, :hot_button, :hot_promo, :focus, :message,
+              :last_move, :animation
 
   def title = 'Chess'
   def icon_glyph = 'K'
@@ -1037,6 +1074,9 @@ class Chess < App
     @message = ''
     @ai = nil
     @closed = false
+    @last_move = nil
+    @animation = nil
+    @pulse_slot = -1
     @painter = ChessPainter.new(self)
   end
 
@@ -1049,6 +1089,9 @@ class Chess < App
     @selected = nil
     clear_promotion
     @ai = nil
+    @animation = nil
+    @last_move = nil
+    @pulse_slot = -1
     @message = ''
     @focus = FOCUS_BOARD
     @hot_cell = -1
@@ -1061,6 +1104,7 @@ class Chess < App
   def toggle_mode
     @mode = @mode == MODE_TWO_PLAYERS ? MODE_COMPUTER : MODE_TWO_PLAYERS
     @ai = nil
+    @animation = nil
     @selected = nil
     clear_promotion
     @message = ''
@@ -1124,12 +1168,15 @@ class Chess < App
   end
 
   def play_move(move)
+    animation = animation_for(move)
     accepted = @state.apply_move(move)
     unless accepted
       @message = 'Illegal move.'
       invalidate
       return
     end
+    @animation = animation
+    @last_move = move
     @selected = nil
     clear_promotion
     @message = ''
@@ -1137,6 +1184,34 @@ class Chess < App
     refresh_legal_moves
     invalidate
     maybe_start_ai
+  end
+
+  def animation_for(move)
+    captured_square = captured_square_for(move)
+    captured_piece = captured_square >= 0 ? @state.board[captured_square] : ChessState::EMPTY
+    rook_from, rook_to = castling_rook_squares(move)
+    rook_piece = rook_from >= 0 ? @state.board[rook_from] : ChessState::EMPTY
+    ChessAnimation.new(move, @state.board[move.from], captured_square, captured_piece,
+                       rook_from, rook_to, rook_piece, Port.ticks)
+  end
+
+  def captured_square_for(move)
+    return -1 unless move.capture?
+    return move.to unless move.en_passant?
+
+    @state.turn == ChessState::COLOR_WHITE ? move.to - 8 : move.to + 8
+  end
+
+  def castling_rook_squares(move)
+    return [-1, -1] unless move.castling?
+
+    case move.to
+    when 6 then [7, 5]
+    when 2 then [0, 3]
+    when 62 then [63, 61]
+    when 58 then [56, 59]
+    else [-1, -1]
+    end
   end
 
   def refresh_legal_moves
@@ -1232,7 +1307,14 @@ class Chess < App
   # ---- events ----
 
   def tick
-    return if @ai.nil? || @closed
+    return if @closed
+
+    advance_ai
+    advance_animation
+  end
+
+  def advance_ai
+    return if @ai.nil?
 
     @ai.step(AI_STEP_BUDGET)
     return unless @ai.done?
@@ -1242,17 +1324,35 @@ class Chess < App
     finish_computer_move(move)
   end
 
+  def advance_animation
+    if !@animation.nil?
+      @animation = nil if @animation.done?(Port.ticks)
+      invalidate
+    elsif @state.status == ChessState::CHECK
+      pulse_slot = (Port.ticks / 3) % 30
+      if pulse_slot != @pulse_slot
+        @pulse_slot = pulse_slot
+        invalidate
+      end
+    else
+      @pulse_slot = -1
+    end
+  end
+
   def finish_computer_move(move)
     if move.nil?
       @message = 'Computer has no move.'
       invalidate
       return
     end
+    animation = animation_for(move)
     unless @state.apply_move(move)
       @message = 'Computer move was rejected.'
       invalidate
       return
     end
+    @animation = animation
+    @last_move = move
     @selected = nil
     clear_promotion
     @message = ''
@@ -1264,6 +1364,7 @@ class Chess < App
   def closed
     @closed = true
     @ai = nil
+    @animation = nil
   end
 
   def resized(_width, _height)
@@ -1517,6 +1618,193 @@ class Chess < App
   end
 end
 
+# Simple vector-style pieces drawn with Canvas primitives. Each piece is a
+# silhouette of circles, rounded rectangles and triangles: a pass in the
+# outline color, enlarged by a couple of pixels, is covered by the fill pass.
+module ChessPieces
+  WHITE_FILL = 0xFFF8F1E5
+  WHITE_INK = 0xFF2B2118
+  BLACK_FILL = 0xFF29221F
+  BLACK_INK = 0xFFF8F1E5
+
+  def self.draw(canvas, piece, x, y, size, alpha = 255)
+    kind = ChessState.piece_type(piece)
+    white = ChessState.white_piece?(piece)
+    fill = tint(white ? WHITE_FILL : BLACK_FILL, alpha)
+    ink = tint(white ? WHITE_INK : BLACK_INK, alpha)
+    return draw_tiny(canvas, x, y, size, fill, ink) if size < 10
+
+    edge = edge_for(size)
+    draw_shapes(canvas, kind, x, y, size, ink, edge)
+    draw_shapes(canvas, kind, x, y, size, fill, 0)
+    draw_details(canvas, kind, x, y, size, ink)
+  end
+
+  def self.tint(color, alpha)
+    alpha >= 255 ? color : Gfx.alpha(color, alpha)
+  end
+
+  def self.edge_for(size)
+    return 3 if size >= 64
+    return 2 if size >= 32
+
+    1
+  end
+
+  def self.draw_tiny(canvas, x, y, size, fill, ink)
+    cx = x + (size / 2)
+    cy = y + (size / 2)
+    radius = size / 2
+    radius = 1 if radius < 1
+    canvas.circle(cx, cy, radius, ink)
+    canvas.circle(cx, cy, radius - 1 < 1 ? 1 : radius - 1, fill)
+  end
+
+  def self.pt(origin, size, pct) = origin + ((size * pct) / 100)
+  def self.dim(size, pct) = [(size * pct) / 100, 1].max
+
+  def self.triangle(canvas, x0, y0, x1, y1, x2, y2, color, grow)
+    return canvas.tri(x0, y0, x1, y1, x2, y2, color) if grow == 0
+
+    cx = (x0 + x1 + x2) / 3
+    cy = (y0 + y1 + y2) / 3
+    canvas.tri(x0 + spread(x0, cx, grow), y0 + spread(y0, cy, grow),
+               x1 + spread(x1, cx, grow), y1 + spread(y1, cy, grow),
+               x2 + spread(x2, cx, grow), y2 + spread(y2, cy, grow), color)
+  end
+
+  def self.spread(value, center, grow)
+    return -grow if value < center
+    return grow if value > center
+
+    0
+  end
+
+  def self.draw_shapes(canvas, kind, x, y, size, color, grow)
+    case kind
+    when ChessState::PIECE_PAWN then pawn_shapes(canvas, x, y, size, color, grow)
+    when ChessState::PIECE_KNIGHT then knight_shapes(canvas, x, y, size, color, grow)
+    when ChessState::PIECE_BISHOP then bishop_shapes(canvas, x, y, size, color, grow)
+    when ChessState::PIECE_ROOK then rook_shapes(canvas, x, y, size, color, grow)
+    when ChessState::PIECE_QUEEN then queen_shapes(canvas, x, y, size, color, grow)
+    when ChessState::PIECE_KING then king_shapes(canvas, x, y, size, color, grow)
+    end
+  end
+
+  def self.pawn_shapes(canvas, x, y, size, color, grow)
+    cx = pt(x, size, 50)
+    canvas.circle(cx, pt(y, size, 31), dim(size, 16) + grow, color)
+    triangle(canvas, cx, pt(y, size, 40), pt(x, size, 32), pt(y, size, 84),
+             pt(x, size, 68), pt(y, size, 84), color, grow)
+    canvas.rrect(pt(x, size, 26) - grow, pt(y, size, 82) - grow, dim(size, 48) + (2 * grow),
+                 dim(size, 14) + (2 * grow), dim(size, 6), color)
+  end
+
+  def self.knight_shapes(canvas, x, y, size, color, grow)
+    canvas.rrect(pt(x, size, 22) - grow, pt(y, size, 82) - grow, dim(size, 56) + (2 * grow),
+                 dim(size, 14) + (2 * grow), dim(size, 4), color)
+    triangle(canvas, pt(x, size, 42), pt(y, size, 86), pt(x, size, 72), pt(y, size, 86),
+             pt(x, size, 64), pt(y, size, 38), color, grow)
+    triangle(canvas, pt(x, size, 64), pt(y, size, 52), pt(x, size, 46), pt(y, size, 30),
+             pt(x, size, 24), pt(y, size, 56), color, grow)
+    triangle(canvas, pt(x, size, 44), pt(y, size, 58), pt(x, size, 60), pt(y, size, 84),
+             pt(x, size, 70), pt(y, size, 50), color, grow)
+    triangle(canvas, pt(x, size, 44), pt(y, size, 36), pt(x, size, 54), pt(y, size, 14),
+             pt(x, size, 62), pt(y, size, 34), color, grow)
+  end
+
+  def self.bishop_shapes(canvas, x, y, size, color, grow)
+    cx = pt(x, size, 50)
+    canvas.rrect(pt(x, size, 22) - grow, pt(y, size, 82) - grow, dim(size, 56) + (2 * grow),
+                 dim(size, 14) + (2 * grow), dim(size, 4), color)
+    triangle(canvas, cx, pt(y, size, 46), pt(x, size, 30), pt(y, size, 85),
+             pt(x, size, 70), pt(y, size, 85), color, grow)
+    canvas.circle(cx, pt(y, size, 41), dim(size, 15) + grow, color)
+    triangle(canvas, cx, pt(y, size, 24), pt(x, size, 39), pt(y, size, 46),
+             pt(x, size, 61), pt(y, size, 46), color, grow)
+    canvas.circle(cx, pt(y, size, 16), dim(size, 5) + grow, color)
+  end
+
+  def self.rook_shapes(canvas, x, y, size, color, grow)
+    canvas.rrect(pt(x, size, 22) - grow, pt(y, size, 82) - grow, dim(size, 56) + (2 * grow),
+                 dim(size, 14) + (2 * grow), dim(size, 4), color)
+    canvas.rrect(pt(x, size, 31) - grow, pt(y, size, 38) - grow, dim(size, 38) + (2 * grow),
+                 dim(size, 46) + (2 * grow), dim(size, 4), color)
+    canvas.rrect(pt(x, size, 24) - grow, pt(y, size, 27) - grow, dim(size, 52) + (2 * grow),
+                 dim(size, 14) + (2 * grow), dim(size, 3), color)
+    rook_merlons(canvas, x, y, size, color, grow)
+  end
+
+  def self.rook_merlons(canvas, x, y, size, color, grow)
+    width = dim(size, 12) + (2 * grow)
+    height = dim(size, 18) + (2 * grow)
+    top = pt(y, size, 15) - grow
+    canvas.rrect(pt(x, size, 24) - grow, top, width, height, dim(size, 2), color)
+    canvas.rrect(pt(x, size, 44) - grow, top, width, height, dim(size, 2), color)
+    canvas.rrect(pt(x, size, 64) - grow, top, width, height, dim(size, 2), color)
+  end
+
+  def self.queen_shapes(canvas, x, y, size, color, grow)
+    cx = pt(x, size, 50)
+    canvas.rrect(pt(x, size, 22) - grow, pt(y, size, 82) - grow, dim(size, 56) + (2 * grow),
+                 dim(size, 14) + (2 * grow), dim(size, 4), color)
+    triangle(canvas, cx, pt(y, size, 40), pt(x, size, 27), pt(y, size, 84),
+             pt(x, size, 73), pt(y, size, 84), color, grow)
+    canvas.rrect(pt(x, size, 29) - grow, pt(y, size, 42) - grow, dim(size, 42) + (2 * grow),
+                 dim(size, 16) + (2 * grow), dim(size, 4), color)
+    queen_spikes(canvas, x, y, size, color, grow)
+    queen_balls(canvas, x, y, size, color, grow)
+  end
+
+  def self.queen_spikes(canvas, x, y, size, color, grow)
+    cx = pt(x, size, 50)
+    triangle(canvas, pt(x, size, 30), pt(y, size, 46), pt(x, size, 20), pt(y, size, 24),
+             pt(x, size, 39), pt(y, size, 40), color, grow)
+    triangle(canvas, pt(x, size, 38), pt(y, size, 43), pt(x, size, 38), pt(y, size, 21),
+             pt(x, size, 47), pt(y, size, 41), color, grow)
+    triangle(canvas, pt(x, size, 46), pt(y, size, 41), cx, pt(y, size, 13),
+             pt(x, size, 54), pt(y, size, 41), color, grow)
+    triangle(canvas, pt(x, size, 53), pt(y, size, 41), pt(x, size, 62), pt(y, size, 21),
+             pt(x, size, 62), pt(y, size, 43), color, grow)
+    triangle(canvas, pt(x, size, 61), pt(y, size, 40), pt(x, size, 80), pt(y, size, 24),
+             pt(x, size, 70), pt(y, size, 46), color, grow)
+  end
+
+  def self.queen_balls(canvas, x, y, size, color, grow)
+    radius = dim(size, 4) + grow
+    canvas.circle(pt(x, size, 20), pt(y, size, 23), radius, color)
+    canvas.circle(pt(x, size, 38), pt(y, size, 20), radius, color)
+    canvas.circle(pt(x, size, 50), pt(y, size, 12), radius, color)
+    canvas.circle(pt(x, size, 62), pt(y, size, 20), radius, color)
+    canvas.circle(pt(x, size, 80), pt(y, size, 23), radius, color)
+  end
+
+  def self.king_shapes(canvas, x, y, size, color, grow)
+    cx = pt(x, size, 50)
+    canvas.rrect(pt(x, size, 22) - grow, pt(y, size, 82) - grow, dim(size, 56) + (2 * grow),
+                 dim(size, 14) + (2 * grow), dim(size, 4), color)
+    triangle(canvas, cx, pt(y, size, 42), pt(x, size, 27), pt(y, size, 84),
+             pt(x, size, 73), pt(y, size, 84), color, grow)
+    canvas.rrect(pt(x, size, 32) - grow, pt(y, size, 38) - grow, dim(size, 36) + (2 * grow),
+                 dim(size, 18) + (2 * grow), dim(size, 5), color)
+    canvas.rrect(pt(x, size, 46) - grow, pt(y, size, 8) - grow, dim(size, 8) + (2 * grow),
+                 dim(size, 30) + (2 * grow), dim(size, 2), color)
+    canvas.rrect(pt(x, size, 36) - grow, pt(y, size, 15) - grow, dim(size, 28) + (2 * grow),
+                 dim(size, 8) + (2 * grow), dim(size, 2), color)
+  end
+
+  def self.draw_details(canvas, kind, x, y, size, ink)
+    return if size < 20
+
+    case kind
+    when ChessState::PIECE_KNIGHT
+      canvas.circle(pt(x, size, 45), pt(y, size, 46), dim(size, 3), ink)
+    when ChessState::PIECE_BISHOP
+      canvas.line(pt(x, size, 44), pt(y, size, 34), pt(x, size, 56), pt(y, size, 48), ink)
+    end
+  end
+end
+
 # Drawing for the Chess app, separated from the App's input and search state.
 class ChessPainter
   MODE_TWO_PLAYERS = Chess::MODE_TWO_PLAYERS
@@ -1531,12 +1819,10 @@ class ChessPainter
 
   LIGHT_SQUARE = 0xFFEEDFCB
   DARK_SQUARE = 0xFFB58863
-  WHITE_PIECE_FILL = 0xFFF7F0E4
-  WHITE_PIECE_INK = 0xFF2B2118
-  BLACK_PIECE_FILL = 0xFF2A2320
-  BLACK_PIECE_INK = 0xFFF7F0E4
-  WHITE_PIECE_RING = 0xFF4A3524
-  BLACK_PIECE_RING = 0xFFE8DCCB
+  FILES = %w[a b c d e f g h].freeze
+  COORD_LIGHT = 0xFFE6D2B5
+  COORD_DARK = 0xFF7A5538
+  CHECK_COLOR = 0xFFE5484D
 
   def initialize(app)
     @app = app
@@ -1554,6 +1840,8 @@ class ChessPainter
   def mode = @app.mode
   def selected = @app.selected
   def cursor = @app.cursor
+  def last_move = @app.last_move
+  def animation = @app.animation
   def legal_moves = @app.legal_moves
   def promo_moves = @app.promo_moves
   def promo_index = @app.promo_index
@@ -1640,16 +1928,39 @@ class ChessPainter
     elsif focus == FOCUS_BOARD && !promo_moves
       cursor_square = cursor
     end
+    last = last_move
+    check_sq = check_square
+    pulse = check_pulse_weight
+    anim = animation
+    now = Port.ticks
+    active = !anim.nil? && !anim.done?(now)
+    active_anim = active ? anim : nil
     row = 0
     while row < 8
       file = 0
       while file < 8
         square = ((7 - row) * 8) + file
-        draw_square(canvas, square, hints, cursor_square)
+        draw_square(canvas, square, hints, cursor_square, last, check_sq, pulse, active_anim)
         file += 1
       end
       row += 1
     end
+    draw_animation(canvas, anim, anim.eased(now)) if active
+  end
+
+  def check_square
+    return -1 unless state.status == ChessState::CHECK
+
+    king = state.find_king(state.turn)
+    king.nil? ? -1 : king
+  end
+
+  def check_pulse_weight
+    return 0 unless state.status == ChessState::CHECK
+
+    phase = Port.ticks % 90
+    wave = phase < 45 ? phase : 90 - phase
+    30 + ((wave * 3) / 2)
   end
 
   def hint_map
@@ -1667,17 +1978,17 @@ class ChessPainter
     hints
   end
 
-  def draw_square(canvas, square, hints, cursor_square)
+  def draw_square(canvas, square, hints, cursor_square, last, check_sq, pulse, anim)
     x = square_x(square)
     y = square_y(square)
     size = cell_size
-    color = (((square & 7) + (square >> 3)) & 1) == 0 ? DARK_SQUARE : LIGHT_SQUARE
-    color = Gfx.mix(color, Theme.accent, 0.35) if square == selected
-    color = Gfx.mix(color, 0xFFFFFFFF, 0.12) if square == hot_cell && promo_moves.nil?
+    color = square_fill(square, last, check_sq, pulse)
     canvas.fill(x, y, size, size, color)
     piece = state.board[square]
-    draw_piece(canvas, piece, x, y, size) unless piece == ChessState::EMPTY
+    visible = piece != ChessState::EMPTY && !hidden_piece_square?(square, anim)
+    ChessPieces.draw(canvas, piece, x, y, size) if visible
     draw_hint(canvas, x, y, size, hints[square])
+    draw_coordinates(canvas, square, x, y, size)
     return if size < 8
 
     canvas.rrect_line(x + 1, y + 1, size - 2, size - 2, 3, Theme.accent) if square == selected
@@ -1686,33 +1997,81 @@ class ChessPainter
     UI.focus_ring(canvas, x + 1, y + 1, size - 2, size - 2, 2)
   end
 
-  def draw_piece(canvas, piece, x, y, size)
-    kind = ChessState.piece_type(piece)
-    letter = ChessState.letter_for(kind)
-    white = ChessState.white_piece?(piece)
-    pad = size >= 24 ? size / 8 : 1
-    radius = (size / 2) - pad
-    radius = 1 if radius < 1
-    cx = x + (size / 2)
-    cy = y + (size / 2)
-    ring = white ? WHITE_PIECE_RING : BLACK_PIECE_RING
-    fill = white ? WHITE_PIECE_FILL : BLACK_PIECE_FILL
-    ink = white ? WHITE_PIECE_INK : BLACK_PIECE_INK
-    canvas.circle(cx, cy, radius, ring)
-    inner = radius - 1
-    inner = 1 if inner < 1
-    canvas.circle(cx, cy, inner, fill)
-    return if size < 14
-
-    glyph = white ? letter : letter.downcase
-    canvas.text_center(x, y, size, size, glyph, ink, piece_font(size))
+  def square_fill(square, last, check_sq, pulse)
+    parity = ((square & 7) + (square >> 3)) & 1
+    color = parity == 0 ? DARK_SQUARE : LIGHT_SQUARE
+    color = last_move_fill(color, square, last) unless last.nil?
+    color = Gfx.mix256(color, CHECK_COLOR, pulse) if square == check_sq && pulse > 0
+    color = Gfx.mix256(color, Theme.accent, 90) if square == selected
+    color = Gfx.mix256(color, 0xFFFFFFFF, 31) if square == hot_cell && promo_moves.nil?
+    color
   end
 
-  def piece_font(size)
-    return Gfx::TITLE if size >= 44
-    return Gfx::BOLD if size >= 20
+  def last_move_fill(color, square, last)
+    return Gfx.mix256(color, Theme::YELLOW, 56) if square == last.from
+    return Gfx.mix256(color, Theme::YELLOW, 88) if square == last.to
 
-    Gfx::SMALL
+    color
+  end
+
+  def hidden_piece_square?(square, anim)
+    return false if anim.nil?
+    return true if square == anim.move.to
+
+    anim.rook_from >= 0 && square == anim.rook_to
+  end
+
+  def draw_coordinates(canvas, square, x, y, size)
+    return if size < 28
+
+    file = square & 7
+    rank = square >> 3
+    on_dark = (((file + rank) & 1) == 0)
+    label = on_dark ? COORD_LIGHT : COORD_DARK
+    font = Gfx::SMALL
+    pad = size >= 40 ? 3 : 2
+    draw_file_label(canvas, file, x + size, y + size, pad, label, font) if rank == 0
+    return unless file == 0
+
+    canvas.text(x + pad, y + pad, (rank + 1).to_s, label, font)
+  end
+
+  def draw_file_label(canvas, file, right, bottom, pad, color, font)
+    letter = FILES[file]
+    width = canvas.text_w(letter, font)
+    canvas.text(right - width - pad, bottom - canvas.font_h(font) - pad, letter, color, font)
+  end
+
+  def draw_animation(canvas, anim, eased)
+    draw_captured_piece(canvas, anim, eased)
+    draw_tween_piece(canvas, anim.piece, anim.move.from, anim.move.to, eased)
+    return if anim.rook_from < 0
+
+    draw_tween_piece(canvas, anim.rook_piece, anim.rook_from, anim.rook_to, eased)
+  end
+
+  def draw_tween_piece(canvas, piece, from, to, eased)
+    from_x = square_x(from)
+    from_y = square_y(from)
+    to_x = square_x(to)
+    to_y = square_y(to)
+    x = from_x + (((to_x - from_x) * eased) / 256)
+    y = from_y + (((to_y - from_y) * eased) / 256)
+    ChessPieces.draw(canvas, piece, x, y, cell_size)
+  end
+
+  def draw_captured_piece(canvas, anim, eased)
+    return if anim.captured_piece == ChessState::EMPTY || anim.captured_square < 0
+
+    alpha = 255 - ((eased * 255) / 256)
+    return if alpha <= 0
+
+    scale = 256 - ((eased * 120) / 256)
+    size = (cell_size * scale) / 256
+    size = 1 if size < 1
+    cx = square_x(anim.captured_square) + (cell_size / 2)
+    cy = square_y(anim.captured_square) + (cell_size / 2)
+    ChessPieces.draw(canvas, anim.captured_piece, cx - (size / 2), cy - (size / 2), size, alpha)
   end
 
   def draw_hint(canvas, x, y, size, hint)
