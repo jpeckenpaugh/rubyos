@@ -1046,17 +1046,53 @@ class Cube
   end
 end
 
+# A sticker with a rounded dark edge, an inset face and a top-left bevel.
+module ColorCubeArt
+  def self.sticker(canvas, x, y, side, color)
+    if side >= 10
+      radius = (side / 8).clamp(2, 6)
+      edge = Gfx.mix256(color, 0xFF000000, 92)
+      canvas.rrect(x, y, side, side, radius, edge)
+      inner = side - 2
+      canvas.rrect(x + 1, y + 1, inner, inner, [radius - 1, 1].max, color)
+      return if inner < 7
+
+      highlight = Gfx.mix256(color, 0xFFFFFFFF, 72)
+      shadow = Gfx.mix256(color, 0xFF000000, 48)
+      canvas.fill(x + 2, y + 1, inner - 4, 1, highlight)
+      canvas.fill(x + 1, y + 2, 1, inner - 4, highlight)
+      canvas.fill(x + 2, y + side - 2, inner - 4, 1, shadow)
+    elsif side >= 4
+      canvas.rrect(x, y, side, side, side >= 6 ? 1 : 0, color)
+    else
+      canvas.fill(x, y, side, side, color)
+    end
+  end
+end
+
 class ColorCube < App
   TURN_CONTROLS = 18
   SCRAMBLE_CONTROL = 18
   RESET_CONTROL = 19
   CONTROL_COUNT = 20
   SCRAMBLE_TURNS = 25
+  FLASH_TICKS = 20
 
   FACE_KEYS = %w[u r f d l b].freeze
   FACE_NAMES = %w[U R F D L B].freeze
   FACE_COLS = [1, 2, 1, 1, 0, 3].freeze
   FACE_ROWS = [0, 1, 1, 2, 1, 1].freeze
+  # Empty net grid cells that sit beside each face, in face order U R F D L B.
+  FACE_TAG_CELLS = [[2, 0], [6, 2], [2, 2], [2, 6], [0, 2], [9, 2]].freeze
+  # Face colours in face order U R F D L B, matching the facelets.
+  FACE_TURN_COLORS = [
+    0xFFF4F4F4, # U white
+    0xFFD62828, # R red
+    0xFF1FA84F, # F green
+    0xFFF2D024, # D yellow
+    0xFFFF8A1F, # L orange
+    0xFF1E5BC6  # B blue
+  ].freeze
   # Indexed by the Color discriminant order U D F B R L.
   FACE_COLORS = [
     0xFFF4F4F4, # U white
@@ -1070,7 +1106,7 @@ class ColorCube < App
   LABEL_DARK = 0xFF16171F
   LABEL_LIGHT = 0xFFFFFFFF
 
-  attr_reader :cube, :history, :scramble, :focus, :hot_control
+  attr_reader :cube, :history, :scramble, :focus, :hot_control, :flash_face
 
   def title = 'Color Cube'
   def icon_glyph = '■'
@@ -1085,6 +1121,8 @@ class ColorCube < App
     @seed = 0
     @focus = 0
     @hot_control = -1
+    @flash_face = -1
+    @flash_at = 0
   end
 
   # ---- actions ----
@@ -1094,6 +1132,8 @@ class ColorCube < App
     @history << move
     @history.shift if @history.size > 64
     @focus = move.index
+    @flash_face = move.face
+    @flash_at = Port.ticks
     invalidate
   end
 
@@ -1101,6 +1141,7 @@ class ColorCube < App
     @seed += 1
     @cube, @scramble = Cube.from_scramble(@seed, SCRAMBLE_TURNS)
     @history = []
+    clear_flash
     invalidate
   end
 
@@ -1108,8 +1149,34 @@ class ColorCube < App
     @cube = Cube.new
     @scramble = nil
     @history = []
+    clear_flash
     invalidate
   end
+
+  def clear_flash
+    @flash_face = -1
+    @flash_at = 0
+  end
+
+  def flash_animating? = @flash_face >= 0 && (Port.ticks - @flash_at) < FLASH_TICKS
+
+  def flash_strength
+    return 0 if @flash_face < 0
+
+    elapsed = Port.ticks - @flash_at
+    return 0 if elapsed < 0 || elapsed >= FLASH_TICKS
+
+    ((FLASH_TICKS - elapsed) * 96) / FLASH_TICKS
+  end
+
+  def tick
+    return if @flash_face < 0
+
+    clear_flash unless flash_animating?
+    invalidate
+  end
+
+  def closed = clear_flash
 
   def activate_control(control)
     return if control < 0 || control >= CONTROL_COUNT
@@ -1287,7 +1354,20 @@ class ColorCube < App
   end
 
   def controls_bottom = height - margin - footer_h
-  def turn_grid_h = (3 * turn_h) + (2 * turn_gap)
+
+  def turn_header_h
+    return 0 if tiny?
+
+    compact? ? 8 : 16
+  end
+
+  def turn_header_gap
+    return 0 if tiny?
+
+    compact? ? 2 : 4
+  end
+
+  def turn_grid_h = turn_header_h + turn_header_gap + (3 * turn_h) + (2 * turn_gap)
   def turn_grid_top = controls_bottom - turn_grid_h
   def action_top = turn_grid_top - gap - action_h
   def net_top = margin + header_h + gap
@@ -1310,7 +1390,7 @@ class ColorCube < App
     face = index / 3
     power = index % 3
     x = margin + (face * (turn_column_w + turn_gap))
-    y = turn_grid_top + (power * (turn_h + turn_gap))
+    y = turn_grid_top + turn_header_h + turn_header_gap + (power * (turn_h + turn_gap))
     [x, y, turn_column_w, turn_h]
   end
 
@@ -1372,7 +1452,11 @@ class ColorCube < App
   def draw_cube(canvas)
     colors = @cube.facelets
     cell = cube_cell
-    gap_px = cell >= 12 ? 1 : 0
+    gap_px = if cell >= 16
+               2
+             else
+               (cell >= 8 ? 1 : 0)
+             end
     face = 0
     while face < 6
       face_x = net_left + (FACE_COLS[face] * 3 * cell)
@@ -1380,25 +1464,60 @@ class ColorCube < App
       draw_face(canvas, colors, face, face_x, face_y, cell, gap_px)
       face += 1
     end
+    if @flash_face >= 0
+      glow = flash_strength
+      if glow > 0
+        glow_x = net_left + (FACE_COLS[@flash_face] * 3 * cell)
+        glow_y = net_y + (FACE_ROWS[@flash_face] * 3 * cell)
+        draw_face_glow(canvas, @flash_face, glow_x, glow_y, cell, glow)
+      end
+    end
+    face = 0
+    while face < 6
+      draw_face_tag(canvas, face, cell)
+      face += 1
+    end
   end
 
   def draw_face(canvas, colors, face, face_x, face_y, cell, gap_px)
+    glow = face == @flash_face ? flash_strength : 0
     offset = 0
     while offset < 9
       row = offset / 3
       column = offset % 3
       color = FACE_COLORS[colors[(face * 9) + offset]]
+      color = Gfx.mix256(color, 0xFFFFFFFF, glow) if glow > 0
       x = face_x + (column * cell) + gap_px
       y = face_y + (row * cell) + gap_px
       side = cell - (2 * gap_px)
-      canvas.fill(x, y, side, side, color)
+      ColorCubeArt.sticker(canvas, x, y, side, color)
       offset += 1
     end
-    return if cell < 12
+  end
 
-    label = FACE_NAMES[face]
-    color = [0, 3].include?(face) ? LABEL_DARK : LABEL_LIGHT
-    canvas.text_center(face_x + cell, face_y + cell, cell, cell, label, color, Gfx::SMALL)
+  def draw_face_glow(canvas, face, face_x, face_y, cell, glow)
+    return if cell < 8
+
+    span = 3 * cell
+    color = FACE_TURN_COLORS[face]
+    alpha = [(glow * 2) + 80, 255].min
+    canvas.rrect_line(face_x - 1, face_y - 1, span + 2, span + 2, 5, Gfx.alpha(color, alpha))
+  end
+
+  def draw_face_tag(canvas, face, cell)
+    return if cell < 10
+
+    column, row = FACE_TAG_CELLS[face]
+    tag_w = (cell - 1).clamp(10, 20)
+    tag_h = (cell - 4).clamp(8, 14)
+    cell_x = net_left + (column * cell)
+    cell_y = net_y + (row * cell)
+    x = cell_x + ((cell - tag_w) / 2)
+    y = cell_y + ((cell - tag_h) / 2)
+    color = FACE_TURN_COLORS[face]
+    canvas.rrect(x, y, tag_w, tag_h, 3, color)
+    text_color = [0, 3].include?(face) ? LABEL_DARK : LABEL_LIGHT
+    canvas.text_center(x, y, tag_w, tag_h, FACE_NAMES[face], text_color, Gfx::SMALL)
   end
 
   def draw_sidebar(canvas)
@@ -1411,7 +1530,7 @@ class ColorCube < App
     pad = 12
     columns = [(w - (2 * pad)) / UI.mono_w, 4].max
     cursor_y = y + pad
-    canvas.text(x + pad, cursor_y, 'Scramble', Theme::DIM, Gfx::SMALL)
+    canvas.text(x + pad, cursor_y, 'Scramble', Theme::TEXT, Gfx::SMALL)
     cursor_y += 20
     if @scramble && !@scramble.empty?
       text = Notation.format(@scramble.as_slice)
@@ -1423,10 +1542,12 @@ class ColorCube < App
     max_scramble = [((h * 2 / 5) - 24) / 17, 1].max
     cursor_y = draw_wrapped(canvas, text, x + pad, cursor_y, columns, max_scramble, color, false)
 
-    cursor_y += 8
+    cursor_y += 6
     return if cursor_y > y + h - 24
 
-    canvas.text(x + pad, cursor_y, 'Move History', Theme::DIM, Gfx::SMALL)
+    canvas.fill(x + pad, cursor_y, w - (2 * pad), 1, Theme::BORDER)
+    cursor_y += 8
+    canvas.text(x + pad, cursor_y, 'Move History', Theme::TEXT, Gfx::SMALL)
     cursor_y += 20
     room = y + h - pad - cursor_y
     max_history = [room / 17, 0].max
@@ -1455,6 +1576,7 @@ class ColorCube < App
   end
 
   def draw_controls(canvas)
+    draw_face_headers(canvas) if turn_header_h > 0
     control = 0
     while control < CONTROL_COUNT
       x, y, w, h = control_rect(control)
@@ -1463,20 +1585,59 @@ class ColorCube < App
     end
   end
 
+  def draw_face_headers(canvas)
+    face = 0
+    while face < 6
+      x = margin + (face * (turn_column_w + turn_gap))
+      y = turn_grid_top
+      h = turn_header_h
+      color = FACE_TURN_COLORS[face]
+      canvas.rrect(x, y, turn_column_w, h, h >= 12 ? 4 : 2, color)
+      if h >= 12
+        text_color = [0, 3].include?(face) ? LABEL_DARK : LABEL_LIGHT
+        canvas.text_center(x, y, turn_column_w, h, FACE_NAMES[face], text_color, Gfx::SMALL)
+      end
+      face += 1
+    end
+  end
+
   def draw_control(canvas, control, x, y, w, h)
     label = control_label(control)
     hot = @hot_control == control
-    primary = control == SCRAMBLE_CONTROL
-    if h >= 22 && w >= 30
-      canvas.button(x, y, w, h, label, hot: hot, primary: primary)
+    if control < TURN_CONTROLS
+      draw_turn_control(canvas, control, x, y, w, h, label, hot)
     else
-      base = primary ? Theme.accent : Theme::PANEL
-      color = hot ? Gfx.mix256(base, 0xFFFFFFFF, 31) : base
-      radius = h >= 12 ? 4 : 2
-      canvas.rrect(x, y, w, h, radius, color)
-      canvas.text_center(x, y, w, h, label, Theme::TEXT, Gfx::SMALL)
+      primary = control == SCRAMBLE_CONTROL
+      if h >= 22 && w >= 30
+        canvas.button(x, y, w, h, label, hot: hot, primary: primary)
+      else
+        base = primary ? Theme.accent : Theme::PANEL
+        color = hot ? Gfx.mix256(base, 0xFFFFFFFF, 31) : base
+        radius = h >= 12 ? 4 : 2
+        canvas.rrect(x, y, w, h, radius, color)
+        canvas.text_center(x, y, w, h, label, Theme::TEXT, Gfx::SMALL)
+      end
     end
     UI.focus_ring(canvas, x, y, w, h, 4) if @focus == control
+  end
+
+  def draw_turn_control(canvas, control, x, y, w, h, label, hot)
+    accent = FACE_TURN_COLORS[control / 3]
+    base = Theme::PANEL
+    base = Gfx.mix256(base, 0xFFFFFFFF, 31) if hot
+    base = Gfx.mix256(base, accent, 34)
+    radius = if h >= 22
+               6
+             else
+               (h >= 12 ? 4 : 2)
+             end
+    canvas.rrect(x, y, w, h, radius, base)
+    canvas.rrect_line(x, y, w, h, radius, Gfx.mix256(Theme::BORDER, accent, 110))
+    if h >= 10 && w >= 12
+      stripe_w = h >= 18 ? 3 : 2
+      canvas.rrect(x + 1, y + 2, stripe_w, h - 4, 1, accent)
+    end
+    canvas.text_center(x, y, w, h, label, Theme::TEXT, h >= 20 ? Gfx::UI : Gfx::SMALL)
   end
 
   def draw_footer(canvas)

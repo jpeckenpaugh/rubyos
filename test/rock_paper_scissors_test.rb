@@ -24,6 +24,7 @@ module Theme
   YELLOW = 0xFFFBBF24
   GREEN = 0xFF34D399
   BLUE = 0xFF60A5FA
+  ORANGE = 0xFFFF8A3D
 
   def self.accent = 0xFFE11D48
 end
@@ -58,8 +59,12 @@ class FakeCanvas
   end
 
   def clear(color) = @calls << [:clear, color]
+  def fill(x, y, w, h, color) = @calls << [:fill, x, y, w, h, color]
   def rrect(x, y, w, h, r, color) = @calls << [:rrect, x, y, w, h, r, color]
   def rrect_line(x, y, w, h, r, color) = @calls << [:rrect_line, x, y, w, h, r, color]
+  def circle(cx, cy, r, color) = @calls << [:circle, cx, cy, r, color]
+  def line(x0, y0, x1, y1, color) = @calls << [:line, x0, y0, x1, y1, color]
+  def tri(x0, y0, x1, y1, x2, y2, color) = @calls << [:tri, x0, y0, x1, y1, x2, y2, color]
 
   def text(x, y, str, color, font = Gfx::UI, room = nil)
     @calls << [:text, x, y, str, color, font, room]
@@ -74,6 +79,16 @@ class FakeCanvas
 
   def button(x, y, w, h, label, hot: false, primary: false)
     @calls << [:button, x, y, w, h, label, hot, primary]
+  end
+end
+
+module Port
+  @ticks = 0
+
+  def self.ticks = @ticks
+
+  def self.ticks=(value)
+    @ticks = value
   end
 end
 
@@ -484,5 +499,46 @@ class RockPaperScissorsTest < Minitest::Test
     assert_equal 0, first.instance_variable_get(:@hot)
     first.mouse(MouseStub.new('leave', -1, -1, 0, 0))
     assert_equal(-1, first.instance_variable_get(:@hot))
+  end
+
+  def test_app_reveal_animation_ticks_and_cancels
+    Port.ticks = 100
+    app = RockPaperScissors.new
+    app.key(key('r'))
+    assert app.reveal_animating?
+    app.tick
+    Port.ticks = 110
+    assert app.reveal_animating?
+    assert_operator app.reveal_ease, :>, 0.0
+    assert_operator app.reveal_ease, :<, 1.0
+    Port.ticks = 120
+    refute app.reveal_animating?
+    app.tick
+    refute app.reveal_animating?
+
+    Port.ticks = 200
+    app.key(key('p'))
+    assert app.reveal_animating?
+    app.new_match
+    refute app.reveal_animating?
+
+    Port.ticks = 300
+    app.key(key('s'))
+    assert app.reveal_animating?
+    app.closed
+    refute app.reveal_animating?
+  end
+
+  def test_app_draws_icons_badges_and_animation_at_all_sizes
+    Port.ticks = 100
+    app = RockPaperScissors.new
+    app.key(key('r'))
+    app.key(key('p'))
+    [[540, 500], [360, 320], [200, 120]].each do |w, h|
+      app.window = Struct.new(:cw, :ch).new(w, h)
+      canvas = FakeCanvas.new
+      app.draw(canvas)
+      assert_includes canvas.calls.map(&:first), :text_center
+    end
   end
 end

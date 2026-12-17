@@ -241,6 +241,41 @@ class TicTacToeGame
   end
 end
 
+# Hand-drawn marks and thick strokes made from the Canvas primitives.
+module TicTacToeArt
+  # A round-capped stroke: parallel anti-aliased lines offset along (nx, ny)
+  # plus filled end caps. Thickness is rounded up to an odd number so the
+  # offsets stay symmetric.
+  def self.thick_stroke(canvas, x0, y0, x1, y1, thickness, color, offset_x, offset_y)
+    t = thickness < 1 ? 1 : thickness
+    t += 1 if t.even?
+    half = t / 2
+    offset = -half
+    while offset <= half
+      ox = offset_x * offset
+      oy = offset_y * offset
+      canvas.line(x0 + ox, y0 + oy, x1 + ox, y1 + oy, color)
+      offset += 1
+    end
+    return if half < 1
+
+    canvas.circle(x0, y0, half, color)
+    canvas.circle(x1, y1, half, color)
+  end
+
+  def self.mark(canvas, mark, cx, cy, half, color, fill)
+    thickness = half <= 3 ? 1 : [(half / 4), 2].max
+    if mark == TicTacToeRound::X
+      thick_stroke(canvas, cx - half, cy - half, cx + half, cy + half, thickness, color, 1, -1)
+      thick_stroke(canvas, cx + half, cy - half, cx - half, cy + half, thickness, color, 1, 1)
+    else
+      canvas.circle(cx, cy, half, color)
+      inner = half - thickness
+      canvas.circle(cx, cy, inner, fill) if inner >= 1
+    end
+  end
+end
+
 class TicTacToe < App
   NEXT_BUTTON = 0
   NEW_BUTTON = 1
@@ -248,8 +283,10 @@ class TicTacToe < App
 
   MARK_X_COLOR = 0xFFFF6B95
   MARK_O_COLOR = 0xFF4C9AFF
+  PLACE_TICKS = 18
+  GHOST_ALPHA = 74
 
-  attr_reader :game
+  attr_reader :game, :placed_cell
 
   def title = 'Tic-Tac-Toe'
   def icon_glyph = 'X'
@@ -263,6 +300,8 @@ class TicTacToe < App
     @hot_cell = -1
     @hot_button = -1
     @message = ''
+    @placed_cell = -1
+    @placed_at = 0
   end
 
   # ---- actions ----
@@ -271,6 +310,8 @@ class TicTacToe < App
     rejected = @game.place(square)
     if rejected.nil?
       @cursor = square
+      @placed_cell = square
+      @placed_at = Port.ticks
       @message = ''
     elsif rejected == TicTacToeRound::OCCUPIED
       @message = 'That square is already taken.'
@@ -293,6 +334,7 @@ class TicTacToe < App
     else
       @cursor = 4
       @message = ''
+      clear_animation
     end
     invalidate
   end
@@ -301,10 +343,27 @@ class TicTacToe < App
     @game.reset
     @cursor = 4
     @message = ''
+    clear_animation
     invalidate
   end
 
   def next_enabled? = @game.round.over? && !@game.over?
+
+  def placement_animating? = @placed_cell >= 0 && (Port.ticks - @placed_at) < PLACE_TICKS
+
+  def clear_animation
+    @placed_cell = -1
+    @placed_at = 0
+  end
+
+  def tick
+    return if @placed_cell < 0
+
+    clear_animation unless placement_animating?
+    invalidate
+  end
+
+  def closed = clear_animation
 
   # ---- events ----
 
@@ -447,13 +506,110 @@ class TicTacToe < App
   end
 
   def draw_header(canvas)
-    score = "X #{@game.x_wins}  •  O #{@game.o_wins}  •  Draws #{@game.draws}"
     if compact?
-      line = "#{score}  •  #{status_text}"
-      UI.text_fit(canvas, margin, 9, line, width - (2 * margin), status_color)
+      draw_compact_header(canvas)
     else
-      canvas.text_center(0, 14, width, 26, score, Theme::TEXT, Gfx::TITLE)
-      canvas.text_center(0, 46, width, 20, status_text, status_color, Gfx::UI)
+      draw_normal_header(canvas)
+    end
+  end
+
+  def draw_compact_header(canvas)
+    chip_h = 15
+    chip_w = [(width / 4), 58].min
+    chip_w = 40 if chip_w < 40
+    draw_score_chip(canvas, margin, 3, chip_w, chip_h, TicTacToeRound::X, @game.x_wins)
+    draw_score_chip(canvas, width - margin - chip_w, 3, chip_w, chip_h, TicTacToeRound::O, @game.o_wins)
+    center_x = margin + chip_w + 4
+    center_w = width - (2 * margin) - (2 * chip_w) - 8
+    draw_compact_pips(canvas, center_x, 3, center_w, chip_h) if center_w >= 8
+    UI.text_fit(canvas, margin, 19, status_text, width - (2 * margin), status_color, Gfx::SMALL)
+  end
+
+  def draw_normal_header(canvas)
+    chip_h = 24
+    chip_w = [(width / 4), 96].min
+    chip_w = 56 if chip_w < 56
+    draw_score_chip(canvas, margin, 8, chip_w, chip_h, TicTacToeRound::X, @game.x_wins)
+    draw_score_chip(canvas, width - margin - chip_w, 8, chip_w, chip_h, TicTacToeRound::O, @game.o_wins)
+    center_x = margin + chip_w + 8
+    center_w = width - (2 * margin) - (2 * chip_w) - 16
+    if center_w >= 24
+      draw_pips(canvas, center_x, 8 + ((chip_h - 8) / 2), center_w, 8)
+      draw_centered_fit(canvas, center_x, 36, center_w, "Draws #{@game.draws}", Theme::DIM, Gfx::SMALL)
+    end
+    draw_centered_fit(canvas, margin, 52, width - (2 * margin), status_text, status_color, Gfx::UI)
+  end
+
+  def draw_score_chip(canvas, x, y, w, h, mark, wins)
+    color = mark_color(mark)
+    fill = Gfx.mix(Theme::PANEL, color, 0.28)
+    border = Gfx.mix(Theme::BORDER, color, 0.6)
+    radius = h >= 20 ? 8 : 5
+    canvas.rrect(x, y, w, h, radius, fill)
+    canvas.rrect_line(x, y, w, h, radius, border)
+    font = h >= 20 ? Gfx::BOLD : Gfx::SMALL
+    canvas.text_center(x, y, w, h, "#{mark_name(mark)} #{wins}", Theme::TEXT, font)
+  end
+
+  def draw_compact_pips(canvas, x, y, w, h)
+    _pip_w, _gap, total = pip_metrics(w)
+    pip_h = 7
+    draws = "D #{@game.draws}"
+    draws_w = canvas.text_w(draws, Gfx::SMALL)
+    group_w = total + 6 + draws_w
+    if group_w <= w
+      left = x + ((w - group_w) / 2)
+      draw_pips(canvas, left, y + ((h - pip_h) / 2), total, pip_h)
+      canvas.text(left + total + 6, y + 1, draws, Theme::DIM, Gfx::SMALL)
+    else
+      draw_pips(canvas, x, y + ((h - pip_h) / 2), w, pip_h)
+    end
+  end
+
+  def pip_metrics(max_w)
+    rounds = @game.rounds
+    pip_w = compact? ? 8 : 12
+    gap = compact? ? 3 : 5
+    total = (rounds * pip_w) + ((rounds - 1) * gap)
+    if total > max_w
+      gap = 1
+      pip_w = [(max_w - (rounds - 1)) / rounds, 3].max
+      total = (rounds * pip_w) + ((rounds - 1) * gap)
+    end
+    [pip_w, gap, total]
+  end
+
+  def draw_pips(canvas, x, y, max_w, pip_h)
+    pip_w, gap, total = pip_metrics(max_w)
+    start_x = x + ([max_w - total, 0].max / 2)
+    index = 0
+    while index < @game.rounds
+      result = @game.results[index]
+      canvas.rrect(start_x + (index * (pip_w + gap)), y, pip_w, pip_h, pip_h / 2, pip_color(index, result))
+      index += 1
+    end
+  end
+
+  def pip_color(index, result)
+    if result == TicTacToeGame::X_WINS
+      MARK_X_COLOR
+    elsif result == TicTacToeGame::O_WINS
+      MARK_O_COLOR
+    elsif result == TicTacToeGame::DRAW
+      Theme::DIM
+    elsif !@game.over? && !@game.round.over? && index == @game.completed_rounds
+      Theme::YELLOW
+    else
+      Theme::BORDER
+    end
+  end
+
+  def draw_centered_fit(canvas, x, y, w, text, color, font)
+    text_w = canvas.text_w(text, font)
+    if text_w <= w
+      canvas.text(x + ((w - text_w) / 2), y, text, color, font)
+    else
+      UI.text_fit(canvas, x, y, text, w, color, font)
     end
   end
 
@@ -486,6 +642,8 @@ class TicTacToe < App
   end
 
   def mark_name(mark) = mark == TicTacToeRound::X ? 'X' : 'O'
+  def mark_color(mark) = mark == TicTacToeRound::X ? MARK_X_COLOR : MARK_O_COLOR
+  def win_color = @game.round.status == TicTacToeRound::O_WINS ? MARK_O_COLOR : MARK_X_COLOR
 
   def draw_board(canvas)
     canvas.rrect(board_left, board_top, board_side, board_side, 12, Theme::FIELD)
@@ -495,6 +653,7 @@ class TicTacToe < App
       draw_cell(canvas, cell)
       cell += 1
     end
+    draw_winning_line(canvas)
   end
 
   def draw_cell(canvas, cell)
@@ -503,35 +662,89 @@ class TicTacToe < App
     radius = (cell_size / 6).clamp(2, 10)
     color = cell_color(cell)
     canvas.rrect(x, y, cell_size, cell_size, radius, color)
-    draw_mark(canvas, cell, x, y)
+    canvas.rrect_line(x, y, cell_size, cell_size, radius, Gfx.alpha(win_color, 220)) if winning_cell?(cell)
+    draw_mark(canvas, cell, x, y, color)
+    draw_ghost(canvas, cell, x, y, color)
     return unless cell == @cursor && !@game.round.over? && cell_size > 10
 
     UI.focus_ring(canvas, x + 1, y + 1, cell_size - 2, cell_size - 2, radius)
   end
 
+  def winning_cell?(cell)
+    line = @game.round.winning_line
+    !line.nil? && line.include?(cell)
+  end
+
   def cell_color(cell)
     color = Theme::PANEL
-    line = @game.round.winning_line
-    color = Gfx.mix(color, Theme.accent, 0.35) if line&.include?(cell)
-    color = Gfx.mix(color, 0xFFFFFFFF, 0.08) if cell == @hot_cell && @game.round.legal?(cell)
+    if winning_cell?(cell)
+      color = Gfx.mix(color, win_color, 0.38)
+    elsif cell == @hot_cell && @game.round.legal?(cell)
+      color = Gfx.mix(color, 0xFFFFFFFF, 0.08)
+    end
     color
   end
 
-  def draw_mark(canvas, cell, x, y)
+  def draw_mark(canvas, cell, x, y, fill)
     mark = @game.round.cell(cell)
     return if mark == TicTacToeRound::EMPTY || mark.nil?
 
-    glyph = mark == TicTacToeRound::X ? 'X' : 'O'
-    color = mark == TicTacToeRound::X ? MARK_X_COLOR : MARK_O_COLOR
-    canvas.text_center(x, y, cell_size, cell_size, glyph, color, mark_font)
+    scale = 1.0
+    alpha = 255
+    if cell == @placed_cell
+      elapsed = Port.ticks - @placed_at
+      if elapsed >= 0 && elapsed < PLACE_TICKS
+        progress = elapsed.to_f / PLACE_TICKS
+        ease = 1.0 - ((1.0 - progress) * (1.0 - progress))
+        scale = 0.55 + (0.45 * ease)
+        alpha = (96 + (159 * ease)).to_i
+      end
+    end
+    cx = x + (cell_size / 2)
+    cy = y + (cell_size / 2)
+    inset = [cell_size / 4, 2].max
+    base_half = [(cell_size / 2) - inset, 1].max
+    half = [(base_half * scale).round, 1].max
+    TicTacToeArt.mark(canvas, mark, cx, cy, half, Gfx.alpha(mark_color(mark), alpha), fill)
   end
 
-  def mark_font
-    return Gfx::HUGE if cell_size >= 84
-    return Gfx::TITLE if cell_size >= 40
-    return Gfx::BOLD if cell_size >= 20
+  def draw_ghost(canvas, cell, x, y, fill)
+    return unless cell == @hot_cell && @game.round.legal?(cell)
 
-    Gfx::SMALL
+    cx = x + (cell_size / 2)
+    cy = y + (cell_size / 2)
+    inset = [cell_size / 4, 2].max
+    half = [(cell_size / 2) - inset, 1].max
+    color = Gfx.alpha(mark_color(@game.round.turn), GHOST_ALPHA)
+    TicTacToeArt.mark(canvas, @game.round.turn, cx, cy, half, color, fill)
+  end
+
+  def draw_winning_line(canvas)
+    line = @game.round.winning_line
+    return if line.nil? || line.size < 3
+
+    first = line[0]
+    last = line[2]
+    x0 = cell_x(first) + (cell_size / 2)
+    y0 = cell_y(first) + (cell_size / 2)
+    x1 = cell_x(last) + (cell_size / 2)
+    y1 = cell_y(last) + (cell_size / 2)
+    nx = 0
+    ny = 0
+    if x0 == x1
+      nx = 1
+    elsif y0 == y1
+      ny = 1
+    elsif ((x1 > x0) && (y1 > y0)) || ((x1 < x0) && (y1 < y0))
+      nx = 1
+      ny = -1
+    else
+      nx = 1
+      ny = 1
+    end
+    thickness = (cell_size / 10).clamp(2, 9)
+    TicTacToeArt.thick_stroke(canvas, x0, y0, x1, y1, thickness + 2, 0x99000000, nx, ny)
+    TicTacToeArt.thick_stroke(canvas, x0, y0, x1, y1, thickness, win_color, nx, ny)
   end
 
   def draw_footer(canvas)
