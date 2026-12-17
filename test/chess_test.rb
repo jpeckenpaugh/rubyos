@@ -188,6 +188,43 @@ module ChessVisualTests
     ChessPieces.draw(faded, black(S::PIECE_QUEEN), 0, 0, 40, 128)
     assert_equal 128, faded.calls[0][-1] >> 24
   end
+
+  def test_piece_layout_centers_and_scales_pawn_smaller_than_majors
+    kinds = [S::PIECE_PAWN, S::PIECE_KNIGHT, S::PIECE_BISHOP,
+             S::PIECE_ROOK, S::PIECE_QUEEN, S::PIECE_KING]
+    boxes = {}
+    kinds.each do |kind|
+      box = ChessPieces.layout(kind, 100, 200, 60)
+      assert_operator (((2 * box[0]) + box[2]) - ((2 * 100) + 60)).abs, :<=, 1
+      assert_operator (((2 * box[1]) + box[2]) - ((2 * 200) + 60)).abs, :<=, 1
+      assert_operator box[2], :>, 0
+      boxes[kind] = box
+    end
+    pawn = boxes[S::PIECE_PAWN][2]
+    major = boxes[S::PIECE_KING][2]
+    assert_operator pawn * 100, :>=, major * 68
+    assert_operator pawn * 100, :<=, major * 78
+    (kinds - [S::PIECE_PAWN]).each do |kind|
+      assert_operator boxes[kind][2], :>, pawn
+    end
+    assert_operator boxes[S::PIECE_QUEEN][2], :>=, boxes[S::PIECE_BISHOP][2]
+  end
+
+  def test_piece_shading_uses_layered_tones_and_survives_small_sizes
+    [white(S::PIECE_KING), black(S::PIECE_QUEEN)].each do |piece|
+      canvas = ChessRecordingCanvas.new
+      ChessPieces.draw(canvas, piece, 4, 4, 48)
+      assert_operator canvas.calls.size, :>, 20
+      colors = canvas.calls.map { |call| call[-1] }
+      assert_operator colors.uniq.size, :>=, 4
+      assert(colors.any? { |color| (color >> 24) < 255 }, 'expected translucent shading')
+      assert(canvas.calls.all? { |call| call.drop(1).all?(Integer) })
+    end
+    small = ChessRecordingCanvas.new
+    ChessPieces.draw(small, black(S::PIECE_KNIGHT), 0, 0, 12)
+    assert_operator small.calls.size, :>=, 4
+    assert(small.calls.all? { |call| call.drop(1).all?(Integer) })
+  end
 end
 
 class ChessTest < Minitest::Test
