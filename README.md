@@ -31,6 +31,7 @@ mouse pointer. Double-click an icon or use the start menu.
 | Notes | Sticky notes: a list with search on the left, the note on the right; saved by itself as `note-N` files |
 | Gem Miner | A game: dig out the rock without striking a hidden ruby. Three sizes, mouse or keyboard, best times |
 | Ruby Run | A game: a string of rubies that grows with every gem it picks up and must not run into itself or the wall |
+| Lodolite Games | Launcher for the seven deterministic game engines ported from ldlt-games: Chess, Checkers, Color Cube, Theseus, Rock Paper Scissors, Tic-Tac-Toe and Byte-Y-Mice |
 | Weather | The weather of a place, fetched from wttr.in over RubyOS's own network card driver and TCP/IP stack, with pictures drawn in Ruby ([docs/NETWORK.md](docs/NETWORK.md)) |
 | Wire | A packet inspector: every Ethernet frame the network stack sends or receives, live, with the time, the direction, the protocol and a line in words (“Who has 10.0.2.2? Tell 10.0.2.15”); a click shows the decoded headers, whether each checksum is right, and the bytes. Filters by protocol, port, address and direction ([docs/NETWORK.md](docs/NETWORK.md#watching-the-packets)) |
 | Race | One Ruby file, run twice side by side: compiled into the kernel by Spinel, and the same text interpreted by Fluxpinel, with the time of each and how many times faster the compiled code was ([The race](#the-race)) |

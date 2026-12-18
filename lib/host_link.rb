@@ -9,8 +9,10 @@
 #   0 SIGNATURE   1 its complement   2 width   3 height   4 stage
 #   5 events written (by the host)   6 events read (by us)
 #   7 texts copied (by us)   8 the newest one's length in bytes
+#   9 urls asked to open (by us)   10 the newest url's length in bytes
 #   16.. the ring: SLOTS events of two words, then COPIED_BYTES bytes for
-#   the text an app copied, which the host puts into its own clipboard
+#   the text an app copied, which the host puts into its own clipboard, then
+#   OPEN_BYTES bytes for a URL an app asked the host page to open in a new tab
 # A key event is KEY << 24 | scancode (set 1), then 0. A mouse event is
 # MOUSE << 24 | buttons << 16 | (wheel + 128) << 8 | clicks, then x << 16 | y;
 # clicks is the host's count for a press (2: double click), 0 otherwise.
@@ -27,7 +29,11 @@ class HostLink
   RING = 16 * 4
   COPIED_TEXT = RING + (SLOTS * 8)
   COPIED_BYTES = 16 * 1024
-  SIZE = COPIED_TEXT + COPIED_BYTES
+  OPEN_REQUESTS = 9
+  OPEN_LENGTH = 10
+  OPEN_TEXT = COPIED_TEXT + COPIED_BYTES
+  OPEN_BYTES = 1024
+  SIZE = OPEN_TEXT + OPEN_BYTES
   BOOTING = 1
   DESKTOP_UP = 2
   KEY = 1
@@ -38,9 +44,44 @@ class HostLink
   def initialize(lfb, width, height)
     @base = lfb + (width * height * 4)
     @copies_told = 0
+    @opens_told = 0
     [SIGNATURE, SIGNATURE ^ 0xFFFFFFFF, width, height, BOOTING, 0, 0].each_with_index do |value, index|
       HW.hw_poke32(@base + (index * 4), value)
     end
+    HW.hw_poke32(@base + (OPEN_REQUESTS * 4), 0)
+    HW.hw_poke32(@base + (OPEN_LENGTH * 4), 0)
+  end
+
+  # true when url is a plain http/https address that fits in OPEN_BYTES
+  def self.valid_open_url?(url)
+    return false if url.empty? || url.bytesize > OPEN_BYTES
+    return false unless url.start_with?('http://') || url.start_with?('https://')
+
+    index = 0
+    while index < url.bytesize
+      byte = url.getbyte(index)
+      return false unless byte.between?(0x21, 0x7E)
+
+      index += 1
+    end
+    true
+  end
+
+  # Asks the host page (web/desktop.js) to open url in a new tab. Writes the
+  # text, then its length, then bumps the request count the page watches last.
+  def open_url?(url)
+    return false unless HostLink.valid_open_url?(url)
+
+    length = url.bytesize
+    index = 0
+    while index < length
+      HW.hw_poke8(@base + OPEN_TEXT + index, url.getbyte(index))
+      index += 1
+    end
+    HW.hw_poke32(@base + (OPEN_LENGTH * 4), length)
+    @opens_told += 1
+    HW.hw_poke32(@base + (OPEN_REQUESTS * 4), @opens_told & 0xFFFFFFFF)
+    true
   end
 
   def stage=(value)

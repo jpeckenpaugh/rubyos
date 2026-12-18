@@ -753,6 +753,7 @@ module PaintBrush
     queue_runs(canvas, left, right, seed_y + 1, target, stack) if seed_y < canvas.h - 1
   end
 
+  # @rbs (Array[Integer], Integer, Integer, Integer) -> void
   def self.paint_run(pixels, first, last, color)
     index = first
     while index <= last

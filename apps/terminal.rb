@@ -365,7 +365,7 @@ class Terminal < App
     return COMMANDS if before.length == word.length
 
     command = before.split[0].to_s
-    return RubyOS.app_names if command == 'open'
+    return RubyOS.all_app_names if command == 'open'
 
     FILE_COMMANDS.include?(command) ? RubyOS.files.names : []
   end

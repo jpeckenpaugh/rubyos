@@ -16,6 +16,11 @@ const COPIED_BYTES = 8;
 const RING = 16;
 const SLOTS = 256;
 const COPIED_TEXT = RING + (SLOTS * 2); // after the ring
+const OPEN_REQUESTS = 9;               // word: how many open-url requests RubyOS made
+const OPEN_LENGTH = 10;                // word: bytes in the newest URL
+const COPIED_CAPACITY = 16 * 1024;     // bytes of COPIED_TEXT
+const OPEN_TEXT = COPIED_TEXT + (COPIED_CAPACITY / 4); // after COPIED_TEXT
+const OPEN_BYTES = 1024;
 const DESKTOP_UP = 2;
 const KEY = 1;
 const MOUSE = 2;
@@ -316,6 +321,43 @@ function shareCopiedText() {
   written.catch(() => showLinkInstead(text));
 }
 
+// --- opening links: RubyOS writes a URL into HostLink's OPEN_TEXT area and bumps
+// OPEN_REQUESTS; the page opens it in a new tab. A blocked popup falls back to
+// copying the URL and saying so in the status line. ---
+
+let opensSeen = 0;
+
+function openRequestedUrl() {
+  const memory = words();
+  const requests = Atomics.load(memory, mailbox + OPEN_REQUESTS);
+  if (requests === opensSeen) return;
+  opensSeen = requests;
+  const length = Math.max(0, Math.min(Atomics.load(memory, mailbox + OPEN_LENGTH), OPEN_BYTES));
+  const bytes = new Uint8Array(memoryBuffer(), (mailbox + OPEN_TEXT) * 4, length).slice();
+  const url = new TextDecoder().decode(bytes);
+  if (!/^https?:\/\/[\x21-\x7E]+$/.test(url)) {
+    showStatus('RubyOS asked to open something that is not a web link.');
+    setTimeout(() => showStatus(''), 4000);
+    return;
+  }
+  let popup = null;
+  try {
+    popup = window.open(url, '_blank', 'noopener,noreferrer');
+  } catch {
+    popup = null;
+  }
+  // With noopener some browsers return null even when the tab opened, so a
+  // null handle is not proof of a block: try copying the link and say both.
+  if (popup === null) {
+    const copied = navigator.clipboard?.writeText(url) ?? Promise.reject(new Error('no clipboard'));
+    copied.then(
+      () => showStatus(`If no new tab opened, the browser blocked it — the link was copied: ${url}`),
+      () => showStatus(`If no new tab opened, the browser blocked it. Open this link: ${url}`),
+    );
+    setTimeout(() => showStatus(''), 8000);
+  }
+}
+
 // --- share links: RubyOS reads ?app= and #code= from the page's address, and Code's
 // Share builds such an address; both are done in Ruby (apps/share_link.rb) ---
 
@@ -381,6 +423,7 @@ function frame() {
     if (pointerMoved) sendMouse();
     fillRing();
     shareCopiedText();
+    openRequestedUrl();
   }
   requestAnimationFrame(frame);
 }

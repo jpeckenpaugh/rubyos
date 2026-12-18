@@ -31,6 +31,7 @@ class DeepSeaWallpaper < WallpaperDesign
   end
 
   # across and down run from 0.0 to 1.0 over the picture
+  # @rbs (Float, Float) -> Integer
   def water_color(across, down)
     light = rays(across, down)
     dusk = seabed_shade(across, down)

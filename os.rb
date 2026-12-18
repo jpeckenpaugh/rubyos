@@ -11,6 +11,8 @@ require_relative 'lib/ata'
 require_relative 'lib/rubyfs'
 require_relative 'lib/files'
 require_relative 'lib/network_card'
+require_relative 'lib/wasm'
+require_relative 'lib/arm'
 require_relative 'lib/rtl8139'
 require_relative 'lib/e1000'
 require_relative 'lib/net/bytes'
@@ -31,6 +33,7 @@ require_relative 'lib/ui'
 require_relative 'lib/live'
 require_relative 'lib/wallpaper'
 require_relative 'lib/host_link'
+require_relative 'lib/open_url'
 require_relative 'lib/wm'
 require_relative 'lib/wm_personal'
 require_relative 'lib/wallpapers'
@@ -55,10 +58,17 @@ module RubyOS
     @sink = app
   end
 
-  # the compiled apps, then the live apps the user installed
-  def self.app_names = InstalledApps.names
+  # every app that can be launched (including games behind Lodolite Games)
+  def self.all_app_names = InstalledApps.names
+
+  # the compiled apps, then the live apps the user installed; the games in the
+  # Lodolite Games launcher are left out of the top-level menu and desktop
+  def self.app_names
+    InstalledApps.names.reject { |name| Apps::GROUPED_IN_LAUNCHER.include?(name) }
+  end
+
   # the same without Welcome, which is in the start menu only
-  def self.desktop_names = InstalledApps.names.reject { |name| name == 'Welcome' }
+  def self.desktop_names = app_names.reject { |name| name == 'Welcome' }
 
   # one instance of each app, for its icon and title
   def self.sample(name)
@@ -80,6 +90,12 @@ module RubyOS
       @wm.notify("No app called #{name}")
     end
     app
+  end
+
+  # opens a web link in a new browser tab in the browser demo; elsewhere
+  # copies it to the clipboard and says so in a toast (lib/open_url.rb)
+  def self.open_url(url)
+    OpenURL.open(@host_link, ShareLink.in_browser?, url)
   end
 
   # opens the file in a new window of the app
