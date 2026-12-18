@@ -1,0 +1,71 @@
+name: Demo Video
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  demo-video:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.4'
+      - name: Build the graph index
+        run: |
+          mkdir -p graphify-out
+          docker run --rm --network none -v "$GITHUB_WORKSPACE:/work" ghcr.io/jpeckenpaugh/gfy-index@sha256:d44374237ca4d77feb97846d0287f63fe67c12ffe985431a64447a80ba0a0335 build /work --out /work/graphify-out
+      - run: sudo apt-get update && sudo apt-get install -y musl-tools grub-pc-bin grub-common xorriso
+      - name: Cache Spinel and Fluxpinel
+        uses: actions/cache@v4
+        with:
+          path: vendor/spinel
+          key: spinel-${{ hashFiles('setup.sh', 'patches/**') }}
+      - run: ./setup.sh
+      - run: ./build.sh
+      - run: tools/make-iso.sh
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: 4.0.23
+          actions-cache-folder: emsdk-cache
+      - name: Cache Spinel's runtime for WebAssembly
+        uses: actions/cache@v4
+        with:
+          path: |
+            build-wasm/rt.a
+            build-wasm/rt32.a
+          key: wasm-rt-${{ hashFiles('setup.sh', 'patches/**', 'wasm/build-rt.sh') }}
+      - run: wasm/build.sh
+      - name: Cache QEMU Wasm
+        id: qemu
+        uses: actions/cache@v4
+        with:
+          path: web/qemu
+          key: qemu-wasm-${{ hashFiles('web/build-qemu.sh') }}
+      - if: steps.qemu.outputs.cache-hit != 'true'
+        run: web/build-qemu.sh web/qemu
+      - run: web/assemble.sh _site
+      - name: Install Playwright and ffmpeg
+        run: |
+          npm install --no-save playwright@1.60.0
+          npx playwright install --with-deps chromium
+          sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Record the demo video
+        run: node test/demo_video.js _site demo.webm
+      - name: Transcode to an optimized demo.mp4
+        run: |
+          ffmpeg -y -i demo.webm -an \
+            -vf fps=20 \
+            -c:v libx264 -preset slow -crf 28 -pix_fmt yuv420p \
+            -movflags +faststart \
+            demo.mp4
+          ls -lh demo.mp4
+      - name: Upload demo.mp4
+        uses: actions/upload-artifact@v4
+        with:
+          name: demo-video
+          path: demo.mp4
+          if-no-files-found: error

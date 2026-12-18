@@ -10,7 +10,20 @@ Linux underneath.
 
 This is an experiment to find out how far it can go, not a system to use for real work.
 
-**Try it in the browser: https://largo.github.io/rubyos/** (how: see [In the browser](#in-the-browser)).
+**Try it in the browser: https://rubyos.lodolite.studio/** (fork of [Largo/rubyos](https://github.com/Largo/rubyos); how: see [In the browser](#in-the-browser)).
+
+## Browser Experiences, Edge INDEX & Wire (v0.3.1 – v0.3.2)
+
+- **Multi-Display & Experiences (`v0.3.1`):** Boot independent `Desktop` (`1280×720`), `Tablet` (`768×1024`), and `Mobile` (`360×480`) RubyOS WebAssembly instances side by side via `?views=desktop,tablet,mobile`, or launch curated scenarios from **Choose an Experience**:
+  - **QA & Debug:** `checkers.rb` in Code, X-ray kernel map, and Checkers.
+  - **Gamer:** Byte-Y-Mice, Chess, and Checkers across three devices.
+  - **Math Homework:** Notes and Calculator.
+- **INDEX Integration (Edge-Injected):** The floating **INDEX, network assistant** (`idx.js`) is injected at the CDN edge by a Cloudflare Worker (`lodolite-studio-worker.js`) rather than bundled in this repo; [`web/native.js`](web/native.js) exposes the host bridge so INDEX can launch devices and drive scenarios ("Take the wheel").
+- **Wire — 10 fps Deterministic Sync (`v0.3.2`):** Instead of streaming pixels, RubyOS replicates `(w0, w1)` input events from `sendEvent` at a 10 fps (100 ms) cadence (with 2 s idle heartbeats) so a second browser replays the exact same session locally:
+  - **Local 2-tab:** `?sync=local&role=host|viewer&session=<id>` (`BroadcastChannel`).
+  - **Cross-machine:** `?sync=ws&ws=wss://wire.lodolite.studio/ws&role=host|viewer&session=<id>` (Cloudflare Worker + `SyncRoom` & `WireRegistry` Durable Objects with 24h SQLite persistence).
+  - **Wire UI:** Use the top-bar **Wire** button to **Transmit** (auto-generated/custom Wire IDs, optional **Public** listing) or **Browse Wires** (join live or 24h recorded public sessions).
+- **Selectable `wasm32` Low-Mem Build & Fallback (`v0.3.2`):** Choose **Default (wasm64)** or **Low-Mem (wasm32)** (`128MB` initial / `512MB` max) from the top-bar selector or `?wasm=32|64`. If `wasm64` fails to instantiate (e.g., memory-constrained devices), the host automatically falls back to `rubyos32.wasm`.
 
 ## The desktop
 
