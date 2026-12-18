@@ -1260,6 +1260,9 @@ class TheseusAboutTest < Minitest::Test
     app.key(key('2', '2'))
     assert app.start_open?
     app.key(key('space'))
+    assert app.start_open?
+    Port.ticks += StartScreen::FADE_OUT_TICKS
+    app.tick
     refute app.start_open?
     assert_equal 0, app.instance_variable_get(:@steps)
     app.key(key('space'))
@@ -1478,6 +1481,9 @@ class TheseusOptionsTest < Minitest::Test
     refute app.about_open?
     assert app.start_open?
     app.key(key('enter'))
+    assert app.start_open?
+    Port.ticks += StartScreen::FADE_OUT_TICKS
+    app.tick
     refute app.start_open?
     assert_equal 0, app.instance_variable_get(:@steps)
   end

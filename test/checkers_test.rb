@@ -958,6 +958,9 @@ class CheckersWiringTest < Minitest::Test
     app.draw(CheckersRecordingCanvas.new)
 
     app.key(KeyStub.new('2', '2'))
+    assert app.start_open?
+    Port.ticks += StartScreen::FADE_OUT_TICKS
+    app.tick
     refute app.start_open?
     assert_equal Checkers::MODE_TWO_PLAYERS, app.mode
     assert_equal 0, app.game.move_count
@@ -966,6 +969,8 @@ class CheckersWiringTest < Minitest::Test
 
     two = Checkers.new
     two.key(KeyStub.new('1', '1'))
+    Port.ticks += StartScreen::FADE_OUT_TICKS
+    two.tick
     refute two.start_open?
     assert_equal Checkers::MODE_COMPUTER, two.mode
   end

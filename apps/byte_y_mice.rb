@@ -1827,6 +1827,7 @@ class ByteYMice < App
   def tick
     return if start_tick?
 
+    screen_fade_update
     focused = RubyOS.wm.focused == window
     if focused != @focused
       @focused = focused
@@ -2074,6 +2075,7 @@ class ByteYMice < App
   def draw(canvas)
     return if start_draw?(canvas)
 
+    @redraw_all = true if screen_fade_active?
     @draw_now = Port.ticks
     @draw_phase = (@draw_now / ANIM_TICKS) & 7
     if @redraw_all
@@ -2100,6 +2102,7 @@ class ByteYMice < App
       @dirty_cells.clear
       draw_header(canvas) if @header_stale
     end
+    draw_screen_fade_in(canvas)
   end
 
   def draw_board_base(canvas)

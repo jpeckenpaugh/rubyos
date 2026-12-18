@@ -1,3 +1,4 @@
+require_relative 'fade'
 require_relative 'lodolite_gem'
 
 # The small Start screen shown when a game window opens. It offers one plug
@@ -9,6 +10,13 @@ class StartScreen
   LABELS = ['1 Player (vs CPU)', '2 Player (2 human players)'].freeze
   SHORT_LABELS = %w[1P 2P].freeze
   SINGLE_LABELS = ['Start'].freeze
+  TITLE_FADE = 25
+  BUTTON_DELAY = 20
+  BUTTON_STAGGER = 6
+  BUTTON_FADE = 20
+  HINT_FADE = 20
+  FADE_OUT_TICKS = 14
+  SCREEN_FADE_IN_TICKS = 16
 
   attr_reader :focus, :hot
 
@@ -17,6 +25,9 @@ class StartScreen
     @subtitle = subtitle
     @mode_count = mode_count < 1 ? 1 : mode_count
     @gem = LodoliteGemIntro.new
+    @intro = IntroFade.new
+    @pending_mode = nil
+    @fade_out_started_at = nil
     @open = true
     @focus = 0
     @hot = -1
@@ -26,16 +37,41 @@ class StartScreen
   def button_count = @mode_count
 
   def tick
-    return false unless @gem.active?
+    now = now_ticks
+    if @pending_mode
+      if now - @fade_out_started_at >= FADE_OUT_TICKS
+        mode = @pending_mode
+        @pending_mode = nil
+        @fade_out_started_at = nil
+        @app.start_game(mode)
+        @app.begin_screen_fade_in(now)
+        return true
+      end
+      @app.invalidate
+      return true
+    end
 
-    changed = @gem.tick?(now_ticks)
+    changed = @intro.tick?(now, intro_total_ticks)
+    if @gem.active?
+      gem_changed = @gem.tick?(now)
+      changed ||= gem_changed
+    end
     @app.invalidate if changed
     changed
+  end
+
+  def intro_total_ticks
+    button_end = BUTTON_DELAY + ((button_count - 1) * BUTTON_STAGGER) + BUTTON_FADE
+    hint_end = BUTTON_DELAY + (button_count * BUTTON_STAGGER) + HINT_FADE
+    [50, TITLE_FADE, button_end, hint_end].max
   end
 
   def open
     @open = true
     @gem = LodoliteGemIntro.new
+    @intro = IntroFade.new
+    @pending_mode = nil
+    @fade_out_started_at = nil
     @focus = 0
     @hot = -1
     @app.invalidate
@@ -48,6 +84,8 @@ class StartScreen
   end
 
   def key(event)
+    return if @pending_mode
+
     case event.name
     when 'left', 'up' then move_focus(-1)
     when 'right', 'down', 'tab' then move_focus(1)
@@ -58,6 +96,8 @@ class StartScreen
   end
 
   def mouse(event)
+    return if @pending_mode
+
     if event.kind == 'leave' || (event.kind == 'move' && event.x < 0 && event.y < 0)
       clear_hover
       return
@@ -86,10 +126,13 @@ class StartScreen
   end
 
   def choose(index)
-    return if index < 0 || index >= button_count
+    return if index < 0 || index >= button_count || @pending_mode
 
     @focus = index
-    @app.start_game(index == 0 ? MODE_ONE : MODE_TWO)
+    @hot = -1
+    @pending_mode = index == 0 ? MODE_ONE : MODE_TWO
+    @fade_out_started_at = now_ticks
+    @app.invalidate
   end
 
   def button_at(x, y)
@@ -165,33 +208,38 @@ class StartScreen
   # ---- drawing ----
 
   def draw(canvas)
+    now = now_ticks
     canvas.clear(Theme::WINDOW)
     canvas.fill(0, 0, @app.width, 2, Theme::BLUE)
-    draw_gem(canvas)
-    draw_title(canvas)
-    draw_buttons(canvas)
-    draw_hint(canvas) if hint_h > 0
+    draw_gem(canvas, now)
+    draw_title(canvas, now)
+    draw_buttons(canvas, now)
+    draw_hint(canvas, now) if hint_h > 0
+    draw_fade_out(canvas, now) if @pending_mode
   end
 
-  def draw_gem(canvas)
+  def draw_gem(canvas, now)
     size = gem_size
     x = (@app.width - size) / 2
-    @gem.draw(canvas, x, block_top, size, now_ticks)
+    @gem.draw(canvas, x, block_top, size, now)
   end
 
-  def draw_title(canvas)
+  def draw_title(canvas, now)
     font = compact? ? Gfx::BOLD : Gfx::TITLE
     title = fit_text(canvas, @app.title.to_s, @app.width - (2 * margin), font)
     tw = canvas.text_w(title, font)
     canvas.text((@app.width - tw) / 2, title_y, title, Theme::TEXT, font)
-    return unless show_subtitle?
-
-    sub = fit_text(canvas, @subtitle, @app.width - (2 * margin), Gfx::SMALL)
-    sw = canvas.text_w(sub, Gfx::SMALL)
-    canvas.text((@app.width - sw) / 2, subtitle_y, sub, Theme::DIM, Gfx::SMALL)
+    if show_subtitle?
+      sub = fit_text(canvas, @subtitle, @app.width - (2 * margin), Gfx::SMALL)
+      sw = canvas.text_w(sub, Gfx::SMALL)
+      canvas.text((@app.width - sw) / 2, subtitle_y, sub, Theme::DIM, Gfx::SMALL)
+    end
+    height = title_h + (show_subtitle? ? subtitle_h : 0)
+    @intro.cover(canvas, 0, title_y, @app.width, height,
+                 @intro.progress(now, 0, TITLE_FADE), Theme::WINDOW)
   end
 
-  def draw_buttons(canvas)
+  def draw_buttons(canvas, now)
     labels = button_labels
     index = 0
     while index < button_count
@@ -212,8 +260,16 @@ class StartScreen
       font = compact? ? Gfx::SMALL : Gfx::BOLD
       label = fit_text(canvas, labels[index], w - 16, font)
       canvas.text_center(x, y, w, h, label, Theme::TEXT, font)
+      progress = @intro.progress(now, BUTTON_DELAY + (index * BUTTON_STAGGER), BUTTON_FADE)
+      @intro.cover(canvas, x - 3, y - 3, w + 6, h + 6, progress, Theme::WINDOW)
       index += 1
     end
+  end
+
+  def draw_fade_out(canvas, now)
+    elapsed = (now - @fade_out_started_at).clamp(0, FADE_OUT_TICKS)
+    raw = (elapsed * 256) / FADE_OUT_TICKS
+    @intro.veil(canvas, 0, 0, @app.width, @app.height, raw, Theme::WINDOW)
   end
 
   def button_labels
@@ -223,7 +279,7 @@ class StartScreen
     button_count == 2 ? LABELS : SHORT_LABELS
   end
 
-  def draw_hint(canvas)
+  def draw_hint(canvas, now)
     hint = if button_count == 1
              compact? ? 'Enter starts  •  1' : 'Press Enter, Space, or click Start'
            elsif compact?
@@ -234,6 +290,9 @@ class StartScreen
     text = fit_text(canvas, hint, @app.width - (2 * margin), Gfx::SMALL)
     tw = canvas.text_w(text, Gfx::SMALL)
     canvas.text((@app.width - tw) / 2, hint_y, text, Theme::DIM, Gfx::SMALL)
+    delay = BUTTON_DELAY + (button_count * BUTTON_STAGGER)
+    @intro.cover(canvas, 0, hint_y - 2, @app.width, compact? ? 14 : 18,
+                 @intro.progress(now, delay, HINT_FADE), Theme::WINDOW)
   end
 
   def now_ticks
@@ -279,5 +338,34 @@ module StartScreenHost
 
     @start.tick
     true
+  end
+
+  def begin_screen_fade_in(now)
+    @screen_fade_started_at = now
+  end
+
+  def screen_fade_active?
+    !@screen_fade_started_at.nil?
+  end
+
+  def screen_fade_update
+    return unless screen_fade_active?
+
+    now = defined?(Port) ? Port.ticks : 0
+    @screen_fade_started_at = nil if now - @screen_fade_started_at >= StartScreen::SCREEN_FADE_IN_TICKS
+    invalidate
+  end
+
+  def draw_screen_fade_in(canvas)
+    return unless screen_fade_active?
+
+    now = defined?(Port) ? Port.ticks : 0
+    elapsed = (now - @screen_fade_started_at).clamp(0, StartScreen::SCREEN_FADE_IN_TICKS)
+    raw = (elapsed * 256) / StartScreen::SCREEN_FADE_IN_TICKS
+    progress = (raw * raw * (768 - (2 * raw))) / 65_536
+    alpha = 255 - ((progress * 255) / 256)
+    return if alpha <= 0
+
+    canvas.fill(0, 0, width, height, (alpha << 24) | (Theme::WINDOW & 0xFFFFFF))
   end
 end

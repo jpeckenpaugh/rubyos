@@ -570,6 +570,9 @@ class RockPaperScissorsTest < Minitest::Test
     app.key(key('2', '2'))
     assert app.start_open?
     app.key(key('1', '1'))
+    assert app.start_open?
+    Port.ticks += StartScreen::FADE_OUT_TICKS
+    app.tick
     refute app.start_open?
     assert_equal RpsState::PLAYING, app.state.phase
     app.key(key('r'))

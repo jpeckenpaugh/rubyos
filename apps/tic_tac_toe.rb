@@ -454,7 +454,10 @@ class TicTacToe < App
   end
 
   def tick
-    return if start_tick? || @placed_cell < 0
+    return if start_tick?
+
+    screen_fade_update
+    return if @placed_cell < 0
 
     clear_animation unless placement_animating?
     invalidate
@@ -614,6 +617,7 @@ class TicTacToe < App
     draw_header(canvas)
     draw_board(canvas)
     draw_footer(canvas)
+    draw_screen_fade_in(canvas)
   end
 
   def draw_header(canvas)

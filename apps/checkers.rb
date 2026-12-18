@@ -797,6 +797,7 @@ module CheckersVisuals
     draw_header(canvas)
     draw_board(canvas)
     draw_footer(canvas)
+    draw_screen_fade_in(canvas)
   end
 
   def status_text
@@ -1444,6 +1445,7 @@ class Checkers < App
   def tick
     return if @closed || start_tick?
 
+    screen_fade_update
     now = Port.ticks
     return if now == @last_tick
 

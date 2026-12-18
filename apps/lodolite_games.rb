@@ -1,3 +1,4 @@
+require_relative '../lib/fade'
 require_relative '../lib/lodolite_gem'
 
 # Lodolite Games: the launcher for the deterministic game engines ported from
@@ -508,8 +509,60 @@ class LodoliteInfoPanel
 end
 
 module LodoliteGemHost
+  def draw(canvas)
+    canvas.clear(Theme::WINDOW)
+    draw_header(canvas)
+    if compact?
+      draw_list(canvas)
+    else
+      draw_grid(canvas)
+    end
+    draw_footer(canvas)
+    cover_footer(canvas)
+    return unless @info.open?
+
+    @info.draw(canvas)
+    draw_info_button(canvas)
+  end
+
+  def draw_header(canvas)
+    if compact?
+      canvas.text(margin, 8, 'Lodolite Games', Theme::TEXT, Gfx::BOLD)
+    else
+      canvas.text(margin, 8, 'Lodolite Games', Theme::TEXT, Gfx::TITLE)
+      canvas.text(margin, 36, 'Seven deterministic game engines, ported to RubyOS',
+                  Theme::DIM, Gfx::SMALL)
+      draw_gem(canvas)
+    end
+    cover_title(canvas)
+    draw_info_button(canvas)
+  end
+
   def tick
-    invalidate if @gem_intro.tick?(Port.ticks)
+    now = Port.ticks
+    intro_changed = @intro.tick?(now, LodoliteGames::INTRO_TICKS)
+    gem_changed = @gem_intro.active? ? @gem_intro.tick?(now) : false
+    invalidate if intro_changed || gem_changed
+  end
+
+  def cover_title(canvas)
+    room = width - (compact? ? 50 : LodoliteGames::GEM_SIZE + 10)
+    progress = @intro.progress(Port.ticks, 0, LodoliteGames::TITLE_FADE)
+    @intro.cover(canvas, 0, 0, room, 54, progress, Theme::WINDOW)
+  end
+
+  def cover_card(canvas, index)
+    x, y, w, h = rect_for(index)
+    delay = LodoliteGames::CARD_DELAY + (index * LodoliteGames::CARD_STAGGER)
+    progress = @intro.progress(Port.ticks, delay, LodoliteGames::CARD_FADE)
+    @intro.cover(canvas, x - 4, y - 4, w + 8, h + 8, progress, Theme::WINDOW)
+  end
+
+  def cover_footer(canvas)
+    return if compact?
+
+    progress = @intro.progress(Port.ticks, LodoliteGames::FOOTER_DELAY, LodoliteGames::FOOTER_FADE)
+    @intro.cover(canvas, 0, height - footer_h, width, footer_h, progress, Theme::WINDOW)
   end
 
   def draw_gem(canvas)
@@ -552,6 +605,13 @@ class LodoliteGames < App
   LIST_ROW_H = 26
   HEADER_H = 132
   GEM_SIZE = 128
+  TITLE_FADE = 25
+  CARD_DELAY = 20
+  CARD_STAGGER = 4
+  CARD_FADE = 20
+  FOOTER_DELAY = 20
+  FOOTER_FADE = 20
+  INTRO_TICKS = 64
   COMPACT_HEADER_H = 34
   FOOTER_H = 28
   FOCUS_GAMES = 0
@@ -571,6 +631,7 @@ class LodoliteGames < App
     @focus_target = FOCUS_GAMES
     @info = LodoliteInfoPanel.new(self)
     @gem_intro = LodoliteGemIntro.new
+    @intro = IntroFade.new
   end
 
   def hovered_index = @hover
@@ -836,39 +897,17 @@ class LodoliteGames < App
 
   # ---- drawing ----
 
-  def draw(canvas)
-    canvas.clear(Theme::WINDOW)
-    draw_header(canvas)
-    if compact?
-      draw_list(canvas)
-    else
-      draw_grid(canvas)
-    end
-    draw_footer(canvas)
-    return unless @info.open?
-
-    @info.draw(canvas)
-    draw_info_button(canvas)
-  end
-
-  def draw_header(canvas)
-    if compact?
-      canvas.text(margin, 8, 'Lodolite Games', Theme::TEXT, Gfx::BOLD)
-    else
-      canvas.text(margin, 8, 'Lodolite Games', Theme::TEXT, Gfx::TITLE)
-      canvas.text(margin, 36, 'Seven deterministic game engines, ported to RubyOS',
-                  Theme::DIM, Gfx::SMALL)
-      draw_gem(canvas)
-    end
-    draw_info_button(canvas)
-  end
-
   def game_focused?(index)
     @focus_target == FOCUS_GAMES && index == @focus
   end
 
   def draw_grid(canvas)
-    GAME_NAMES.size.times { |index| draw_card(canvas, index) }
+    index = 0
+    while index < GAME_NAMES.size
+      draw_card(canvas, index)
+      cover_card(canvas, index)
+      index += 1
+    end
   end
 
   def draw_card(canvas, index)
@@ -929,6 +968,7 @@ class LodoliteGames < App
     index = @scroll
     while index < last
       draw_row(canvas, index)
+      cover_card(canvas, index)
       index += 1
     end
     canvas.noclip

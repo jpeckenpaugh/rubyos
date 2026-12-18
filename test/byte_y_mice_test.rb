@@ -847,6 +847,9 @@ class ByteYAppTest < Minitest::Test
     app.key(KeyStub.new('2', '2', false))
     assert app.start_open?
     app.key(KeyStub.new('enter', '', false))
+    assert app.start_open?
+    Port.ticks += StartScreen::FADE_OUT_TICKS
+    app.tick
     refute app.start_open?
     app.key(KeyStub.new('right', '', false))
     app.tick

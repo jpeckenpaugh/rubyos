@@ -591,6 +591,9 @@ class TicTacToeTest < Minitest::Test
     assert app.start_open?
     app.draw(FakeCanvas.new)
     app.key(KeyStub.new('1', '1'))
+    assert app.start_open?
+    Port.ticks += StartScreen::FADE_OUT_TICKS
+    app.tick
     refute app.start_open?
     assert_equal TicTacToe::MODE_COMPUTER, app.mode
     assert_equal 0, app.game.round.ply
@@ -603,6 +606,8 @@ class TicTacToeTest < Minitest::Test
 
     two = TicTacToe.new
     two.key(KeyStub.new('2', '2'))
+    Port.ticks += StartScreen::FADE_OUT_TICKS
+    two.tick
     refute two.start_open?
     assert_equal TicTacToe::MODE_TWO_PLAYERS, two.mode
   end

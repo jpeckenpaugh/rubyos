@@ -1039,6 +1039,12 @@ module ChessStart
     @start.close
     invalidate
   end
+
+  def closed
+    @closed = true
+    @ai = nil
+    @animation = nil
+  end
 end
 
 class Chess < App
@@ -1325,6 +1331,7 @@ class Chess < App
   def tick
     return if @closed || start_tick?
 
+    screen_fade_update
     advance_ai
     advance_animation
   end
@@ -1375,12 +1382,6 @@ class Chess < App
     @cursor = move.to
     refresh_legal_moves
     invalidate
-  end
-
-  def closed
-    @closed = true
-    @ai = nil
-    @animation = nil
   end
 
   def resized(_width, _height)
@@ -1637,6 +1638,7 @@ class Chess < App
     return if start_draw?(canvas)
 
     @painter.draw(canvas)
+    draw_screen_fade_in(canvas)
   end
 end
 

@@ -744,6 +744,9 @@ class ColorCubeAppTest < Minitest::Test
     app.key(key_event('2', '2'))
     assert app.start_open?
     app.key(key_event('enter'))
+    assert app.start_open?
+    Port.ticks += StartScreen::FADE_OUT_TICKS
+    app.tick
     refute app.start_open?
     app.key(key_event('u'))
     assert_equal [0], app.history.map(&:index)

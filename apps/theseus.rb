@@ -999,10 +999,11 @@ module TheseusPainting
     draw_options(canvas)
     draw_board(canvas)
     draw_footer(canvas)
-    return unless about_open?
-
-    @about.draw(canvas)
-    draw_about_button(canvas)
+    if about_open?
+      @about.draw(canvas)
+      draw_about_button(canvas)
+    end
+    draw_screen_fade_in(canvas)
   end
 
   def draw_options(canvas)
@@ -1931,6 +1932,7 @@ class Theseus < App
   def tick
     return if start_tick?
 
+    screen_fade_update
     now = Port.ticks
     update_focus(now)
     return unless @focused

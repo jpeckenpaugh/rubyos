@@ -1200,7 +1200,10 @@ class ColorCube < App
   end
 
   def tick
-    return if start_tick? || @flash_face < 0
+    return if start_tick?
+
+    screen_fade_update
+    return if @flash_face < 0
 
     clear_flash unless flash_animating?
     invalidate
@@ -1468,6 +1471,7 @@ class ColorCube < App
     draw_sidebar(canvas) if sidebar?
     draw_controls(canvas)
     draw_footer(canvas) if footer_h > 0
+    draw_screen_fade_in(canvas)
   end
 
   def draw_cube(canvas)

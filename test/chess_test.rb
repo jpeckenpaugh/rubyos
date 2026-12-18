@@ -759,6 +759,9 @@ class ChessTest < Minitest::Test
     assert_equal Chess::MODE_TWO_PLAYERS, app.mode
 
     app.key(move_key('1', '1'))
+    assert app.start_open?
+    Port.ticks += StartScreen::FADE_OUT_TICKS
+    app.tick
     refute app.start_open?
     assert_equal Chess::MODE_COMPUTER, app.mode
     assert_equal S::COLOR_WHITE, app.state.turn
@@ -767,6 +770,8 @@ class ChessTest < Minitest::Test
     two = Chess.new
     rect = two.instance_variable_get(:@start).button_rect(1)
     two.mouse(MouseStub.new('down', rect[0] + (rect[2] / 2), rect[1] + (rect[3] / 2)))
+    Port.ticks += StartScreen::FADE_OUT_TICKS
+    two.tick
     refute two.start_open?
     assert_equal Chess::MODE_TWO_PLAYERS, two.mode
   end

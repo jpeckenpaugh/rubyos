@@ -1094,7 +1094,10 @@ class RockPaperScissors < App
   end
 
   def tick
-    return if start_tick? || !@reveal_active
+    return if start_tick?
+
+    screen_fade_update
+    return unless @reveal_active
 
     clear_animations unless reveal_animating?
     invalidate
@@ -1308,6 +1311,7 @@ class RockPaperScissors < App
     draw_reveal(canvas)
     draw_history(canvas)
     draw_footer(canvas)
+    draw_screen_fade_in(canvas)
   end
 
   def draw_history(canvas)
