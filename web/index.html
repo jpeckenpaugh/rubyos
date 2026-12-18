@@ -13,6 +13,7 @@
 <meta property="og:image" content="https://largo.github.io/rubyos/screenshot.png">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="stylesheet" href="style.css?v=0.3.1b">
+<link rel="modulepreload" href="sync.js?v=0.3.1b">
 </head>
 <body class="hyvisor">
 <main id="app" class="app-shell">
@@ -90,6 +91,7 @@
   </div>
 </div>
 
+<div id="sync-status" class="sync-status" role="status" aria-live="polite" hidden></div>
 <script>window.coi = { coepCredentialless: () => true };</script>
 <script src="coi-serviceworker.js?v=0.3.1b"></script>
 <script type="module" src="native.js?v=0.3.1b"></script>

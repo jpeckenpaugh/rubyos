@@ -8,6 +8,8 @@
 // canvas. The module-level exports below are the legacy single-screen
 // connection used by pc.js (and by any page with a #screen canvas).
 
+import { attachScreenSync } from './sync.js?v=0.3.1b';
+
 export let WIDTH = 1280;
 export let HEIGHT = 720;
 // HostLink's mailbox after the visible screen, in 32-bit words
@@ -96,6 +98,9 @@ export function createScreen(options) {
   const abort = new AbortController();
   const signal = abort.signal;
   let statusTimer = 0;
+  let localInputEnabled = true;
+  let eventHook = null;
+  let detachSync = null;
 
   function configureViewport(newWidth, newHeight) {
     width = newWidth;
@@ -160,8 +165,15 @@ export function createScreen(options) {
 
   function sendEvent(head, data) {
     if (mailbox < 0) return;
-    waiting.push([head >>> 0, data >>> 0]);
+    const w0 = head >>> 0;
+    const w1 = data >>> 0;
+    eventHook?.(w0, w1);
+    waiting.push([w0, w1]);
     fillRing();
+  }
+
+  function setLocalInputEnabled(enabled) {
+    localInputEnabled = enabled !== false;
   }
 
   // buffer(): the memory as an ArrayBuffer or SharedArrayBuffer, or null.
@@ -202,6 +214,7 @@ export function createScreen(options) {
   }
 
   canvas.addEventListener('keydown', (event) => {
+    if (!localInputEnabled) return;
     if (MOVE_KEYS.includes(event.code)) {
       event.preventDefault();
       syncModifiers(event);
@@ -227,6 +240,7 @@ export function createScreen(options) {
   }, { signal });
 
   canvas.addEventListener('keyup', (event) => {
+    if (!localInputEnabled) return;
     if (MOVE_KEYS.includes(event.code)) {
       syncModifiers(event);
       setShift(event.shiftKey);
@@ -270,8 +284,11 @@ export function createScreen(options) {
   }
 
   canvas.addEventListener('focus', () => options.onFocus?.(), { signal });
-  canvas.addEventListener('mousemove', trackPointer, { signal });
+  canvas.addEventListener('mousemove', (event) => {
+    if (localInputEnabled) trackPointer(event);
+  }, { signal });
   canvas.addEventListener('mousedown', (event) => {
+    if (!localInputEnabled) return;
     canvas.focus();
     trackPointer(event);
     buttons |= BUTTON_BITS[event.button] ?? 0;
@@ -279,12 +296,13 @@ export function createScreen(options) {
     event.preventDefault();
   }, { signal });
   window.addEventListener('mouseup', (event) => {
-    if (!buttons) return;
+    if (!localInputEnabled || !buttons) return;
     trackPointer(event);
     buttons &= ~(BUTTON_BITS[event.button] ?? 0);
     sendMouse();
   }, { signal });
   canvas.addEventListener('wheel', (event) => {
+    if (!localInputEnabled) return;
     wheel += Math.sign(event.deltaY);
     pointerMoved = true;
     event.preventDefault();
@@ -306,6 +324,7 @@ export function createScreen(options) {
 
   canvas.addEventListener('touchstart', (event) => {
     event.preventDefault(); // or the browser makes mouse events of it as well
+    if (!localInputEnabled) return;
     canvas.focus();
     const touch = event.changedTouches[0];
     trackPointer(touch);
@@ -315,10 +334,12 @@ export function createScreen(options) {
   }, { passive: false, signal });
   canvas.addEventListener('touchmove', (event) => {
     event.preventDefault();
+    if (!localInputEnabled) return;
     trackPointer(event.changedTouches[0]);
   }, { passive: false, signal });
   ['touchend', 'touchcancel'].forEach((type) => canvas.addEventListener(type, (event) => {
     event.preventDefault();
+    if (!localInputEnabled) return;
     trackPointer(event.changedTouches[0]);
     buttons &= ~1;
     sendMouse();
@@ -516,15 +537,31 @@ export function createScreen(options) {
     abort.abort();
     if (statusTimer) clearTimeout(statusTimer);
     statusTimer = 0;
+    detachSync?.();
+    detachSync = null;
+    eventHook = null;
     waiting.length = 0;
     memoryBuffer = () => null;
   }
+
+  const syncView = options.syncView
+    ?? (canvas.id === 'screen' ? 'desktop' : (canvas.id.startsWith('screen-') ? canvas.id.slice(7) : null));
+  detachSync = attachScreenSync({
+    canvas,
+    view: syncView,
+    search: location.search,
+    injectEvent: (w0, w1) => sendEvent(w0, w1),
+    setEventHook: (hook) => { eventHook = hook; },
+    setLocalInputEnabled,
+  });
 
   return {
     configureViewport,
     showStatus,
     notice,
     connect,
+    sendEvent,
+    setLocalInputEnabled,
     pasteText,
     pressEnter,
     pressKey,
@@ -567,4 +604,12 @@ export function connect(options) {
 
 export function pasteText(text) {
   legacyScreen?.pasteText(text);
+}
+
+export function sendEvent(head, data) {
+  legacyScreen?.sendEvent(head, data);
+}
+
+export function setLocalInputEnabled(enabled) {
+  legacyScreen?.setLocalInputEnabled(enabled);
 }

@@ -448,6 +448,8 @@ function requestedSelection() {
   if (Object.hasOwn(VIEWPORTS, viewport)) return [viewport];
   // Old share links (?app= or #code=, often with ?disk=new) still open desktop directly.
   if (params.has('app') || new URLSearchParams(location.hash.replace(/^#/, '')).has('code')) return ['desktop'];
+  // A sync session without views/scenario also opens a desktop to share.
+  if (params.get('sync') === 'local' || params.get('sync') === 'ws') return ['desktop'];
   return null;
 }
 
