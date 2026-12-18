@@ -1,24 +1,26 @@
-# The small Start screen shown when a game window opens. It offers a
-# one-player game against the computer or a two-player local game, and calls
-# the app's start_game(players) method with 1 or 2.
+# The small Start screen shown when a game window opens. It offers one plug
+# button for a solo game, or one-player and two-player choices for a local
+# versus game, and calls the app's start_game(players) method.
 class StartScreen
   MODE_ONE = 1
   MODE_TWO = 2
-  BUTTON_COUNT = 2
   LABELS = ['1 Player (vs CPU)', '2 Player (2 human players)'].freeze
-  SHORT_LABELS = ['1 Player (vs CPU)', '2 Player (2 humans)'].freeze
+  SHORT_LABELS = %w[1P 2P].freeze
+  SINGLE_LABELS = ['Start'].freeze
 
   attr_reader :focus, :hot
 
-  def initialize(app, subtitle = '')
+  def initialize(app, subtitle = '', mode_count = 2)
     @app = app
     @subtitle = subtitle
+    @mode_count = mode_count < 1 ? 1 : mode_count
     @open = true
     @focus = 0
     @hot = -1
   end
 
   def open? = @open
+  def button_count = @mode_count
 
   def open
     @open = true
@@ -56,7 +58,7 @@ class StartScreen
   end
 
   def move_focus(delta)
-    @focus = (@focus + delta) % BUTTON_COUNT
+    @focus = (@focus + delta) % button_count
     @app.invalidate
   end
 
@@ -72,7 +74,7 @@ class StartScreen
   end
 
   def choose(index)
-    return if index < 0 || index >= BUTTON_COUNT
+    return if index < 0 || index >= button_count
 
     @focus = index
     @app.start_game(index == 0 ? MODE_ONE : MODE_TWO)
@@ -80,7 +82,7 @@ class StartScreen
 
   def button_at(x, y)
     index = 0
-    while index < BUTTON_COUNT
+    while index < button_count
       return index if UI.inside?(button_rect(index), x, y)
 
       index += 1
@@ -117,8 +119,8 @@ class StartScreen
   end
 
   def block_h
-    title_h + (show_subtitle? ? subtitle_h : 0) + button_gap +
-      (2 * button_h) + button_gap + hint_h
+    buttons_h = (button_count * button_h) + ((button_count - 1) * button_gap)
+    title_h + (show_subtitle? ? subtitle_h : 0) + button_gap + buttons_h + button_gap + hint_h
   end
 
   def block_top = [(@app.height - block_h) / 2, margin].max
@@ -133,7 +135,10 @@ class StartScreen
      button_w, button_h]
   end
 
-  def hint_y = buttons_top + (2 * button_h) + button_gap + (compact? ? 2 : 8)
+  def hint_y
+    buttons_h = (button_count * button_h) + ((button_count - 1) * button_gap)
+    buttons_top + buttons_h + (compact? ? 2 : 8)
+  end
 
   # ---- drawing ----
 
@@ -158,9 +163,9 @@ class StartScreen
   end
 
   def draw_buttons(canvas)
-    labels = compact? ? SHORT_LABELS : LABELS
+    labels = button_labels
     index = 0
-    while index < BUTTON_COUNT
+    while index < button_count
       x, y, w, h = button_rect(index)
       focused = @focus == index
       hot = @hot == index
@@ -182,8 +187,21 @@ class StartScreen
     end
   end
 
+  def button_labels
+    return SINGLE_LABELS if button_count == 1
+    return SHORT_LABELS if button_count == 2 && compact?
+
+    button_count == 2 ? LABELS : SHORT_LABELS
+  end
+
   def draw_hint(canvas)
-    hint = compact? ? '← → choose  •  Enter starts  •  1 / 2' : '← → choose a mode  •  Enter or Space starts  •  1 / 2'
+    hint = if button_count == 1
+             compact? ? 'Enter starts  •  1' : 'Press Enter, Space, or click Start'
+           elsif compact?
+             '← → choose  •  Enter starts  •  1 / 2'
+           else
+             '← → choose a mode  •  Enter or Space starts  •  1 / 2'
+           end
     text = fit_text(canvas, hint, @app.width - (2 * margin), Gfx::SMALL)
     tw = canvas.text_w(text, Gfx::SMALL)
     canvas.text((@app.width - tw) / 2, hint_y, text, Theme::DIM, Gfx::SMALL)

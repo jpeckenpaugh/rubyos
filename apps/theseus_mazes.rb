@@ -443,8 +443,6 @@ module TheseusOptions
   end
 
   def reset_run_progress
-    @winner = -1
-    @turn = 0
     @solved = false
     @solved_tick = 0
     @retracing = false

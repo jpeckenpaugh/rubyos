@@ -1248,24 +1248,22 @@ class TheseusAboutTest < Minitest::Test
     TheseusAboutImages.instance_variable_set(:@mouse, saved_mouse)
   end
 
-  def test_app_opens_start_screen_and_two_player_turns_alternate
+  def test_app_opens_single_player_title_screen
     app = Theseus.new
     assert app.start_open?
-    app.draw(FakeCanvas.new)
+    assert_equal 1, app.instance_variable_get(:@start).button_count
+    canvas = FakeCanvas.new
+    app.draw(canvas)
+    joined = canvas.texts.join("\n")
+    assert_includes joined, 'Start'
+    refute_includes joined, '2 Player'
     app.key(key('2', '2'))
+    assert app.start_open?
+    app.key(key('space'))
     refute app.start_open?
-    assert_equal Theseus::MODE_TWO_PLAYERS, app.mode
-    assert_equal 0, app.turn
+    assert_equal 0, app.instance_variable_get(:@steps)
     app.key(key('space'))
-    assert_equal 1, app.turn
-    app.key(key('space'))
-    assert_equal 0, app.turn
-
-    one = Theseus.new
-    one.key(key('1', '1'))
-    refute one.start_open?
-    assert_equal Theseus::MODE_COMPUTER, one.mode
-    assert_equal 0, one.instance_variable_get(:@steps)
+    assert_equal 1, app.instance_variable_get(:@steps)
   end
 end
 
@@ -1455,8 +1453,8 @@ class TheseusOptionsTest < Minitest::Test
     app.key(key('esc'))
     refute app.about_open?
     assert app.start_open?
-    app.key(key('2', '2'))
+    app.key(key('enter'))
     refute app.start_open?
-    assert_equal Theseus::MODE_TWO_PLAYERS, app.mode
+    assert_equal 0, app.instance_variable_get(:@steps)
   end
 end

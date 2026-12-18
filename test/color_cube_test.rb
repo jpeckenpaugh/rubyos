@@ -732,23 +732,16 @@ class ColorCubeAppTest < Minitest::Test
     end
   end
 
-  def test_app_opens_start_screen_and_two_player_turns_alternate
+  def test_app_opens_single_player_start_screen
     app = ColorCube.new
     assert app.start_open?
+    assert_equal 1, app.instance_variable_get(:@start).button_count
     app.draw(Canvas.new)
     app.key(key_event('2', '2'))
+    assert app.start_open?
+    app.key(key_event('enter'))
     refute app.start_open?
-    assert_equal ColorCube::MODE_TWO_PLAYERS, app.mode
-    assert_equal 0, app.turn
-
     app.key(key_event('u'))
-    assert_equal 1, app.turn
-    app.key(key_event('r'))
-    assert_equal 0, app.turn
-
-    one = ColorCube.new
-    one.key(key_event('1', '1'))
-    refute one.start_open?
-    assert_equal ColorCube::MODE_COMPUTER, one.mode
+    assert_equal [0], app.history.map(&:index)
   end
 end

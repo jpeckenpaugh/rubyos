@@ -687,90 +687,11 @@ module RpsArt
   end
 end
 
-# A simple local two-player match: Player 1 picks in secret, then Player 2
-# picks, then the round resolves with the same RpsOutcome table as the AI
-# match. It exposes the subset of RpsState the view needs.
-class RpsTwoPlayerMatch
-  attr_reader :phase, :round, :rounds, :wins, :losses, :draws, :journal,
-              :pending_move, :last_round, :last_first, :last_second, :last_outcome
-
-  def initialize
-    @journal = RpsEventJournal.new
-    @round = 1
-    @rounds = 5
-    @wins = 0
-    @losses = 0
-    @draws = 0
-    @phase = RpsState::PLAYING
-    @pending_move = -1
-    @last_round = 0
-    @last_first = -1
-    @last_second = -1
-    @last_outcome = -1
-  end
-
-  def start(seed, rounds)
-    @round = 1
-    @rounds = rounds
-    @wins = 0
-    @losses = 0
-    @draws = 0
-    @phase = RpsState::PLAYING
-    @pending_move = -1
-    @last_round = 0
-    @last_first = -1
-    @last_second = -1
-    @last_outcome = -1
-    @journal.clear
-    @journal.push({ 'event' => RpsEvent::MATCH_STARTED, 'seed' => seed, 'rounds' => rounds })
-  end
-
-  def play_move(move)
-    return :match_over if @phase == RpsState::MATCH_OVER
-    return :invalid unless RpsMove.valid?(move)
-
-    if @pending_move < 0
-      @pending_move = move
-      @journal.push({ 'event' => RpsEvent::MOVE_ACCEPTED, 'round' => @round, 'move' => move })
-      return :first
-    end
-
-    first = @pending_move
-    outcome = RpsOutcome.for_moves(first, move)
-    @last_round = @round
-    @last_first = first
-    @last_second = move
-    @last_outcome = outcome
-    @journal.push({ 'event' => RpsEvent::AI_MOVED, 'round' => @round, 'move' => move })
-    if outcome == RpsOutcome::WIN
-      @wins += 1
-    elsif outcome == RpsOutcome::LOSS
-      @losses += 1
-    else
-      @draws += 1
-    end
-    @journal.push({ 'event' => RpsEvent::ROUND_RESOLVED, 'round' => @round,
-                    'result' => outcome, 'wins' => @wins, 'losses' => @losses, 'draws' => @draws })
-    @pending_move = -1
-    if @round >= @rounds
-      @phase = RpsState::MATCH_OVER
-      @journal.push({ 'event' => RpsEvent::MATCH_OVER, 'wins' => @wins,
-                      'losses' => @losses, 'draws' => @draws, 'hash' => 0 })
-    else
-      @round += 1
-    end
-    :resolved
-  end
-end
-
 module RpsView
   MOVE_COUNT = 3
   MOVE_LETTERS = %w[R P S].freeze
   MOVE_NAMES = %w[Rock Paper Scissors].freeze
   MOVE_COLORS = [0xFFF59E0B, 0xFF4C9AFF, 0xFF38D6C4].freeze
-
-  def player_one_label = @mode == RockPaperScissors::MODE_TWO_PLAYERS ? 'P1' : 'You'
-  def player_two_label = @mode == RockPaperScissors::MODE_TWO_PLAYERS ? 'P2' : 'AI'
 
   def draw_header(canvas)
     if tiny?
@@ -788,8 +709,8 @@ module RpsView
     x = margin + canvas.text_w(round, Gfx::SMALL) + 5
     x += draw_progress_pills(canvas, x, margin + 4, :tiny) + 5
     right = width - margin
-    right = draw_chip_right(canvas, right, 3, 12, "#{player_two_label} #{state.losses}", Theme::ORANGE) - 2
-    right = draw_chip_right(canvas, right, 3, 12, "#{player_one_label} #{state.wins}", Theme::GREEN) - 2
+    right = draw_chip_right(canvas, right, 3, 12, "AI #{state.losses}", Theme::ORANGE) - 2
+    right = draw_chip_right(canvas, right, 3, 12, "You #{state.wins}", Theme::GREEN) - 2
     label = "D#{state.draws}"
     chip_w = canvas.text_w(label, Gfx::SMALL) + 8
     draw_chip_right(canvas, right, 3, 12, label, Theme::DIM) if right - chip_w >= x
@@ -799,8 +720,8 @@ module RpsView
     round = "Round #{state.round}/#{state.rounds}"
     canvas.text(margin, margin, round, Theme::TEXT, Gfx::BOLD)
     right = width - margin
-    right = draw_chip_right(canvas, right, margin - 1, 16, "#{player_two_label} #{state.losses}", Theme::ORANGE) - 4
-    right = draw_chip_right(canvas, right, margin - 1, 16, "#{player_one_label} #{state.wins}", Theme::GREEN) - 4
+    right = draw_chip_right(canvas, right, margin - 1, 16, "AI #{state.losses}", Theme::ORANGE) - 4
+    right = draw_chip_right(canvas, right, margin - 1, 16, "You #{state.wins}", Theme::GREEN) - 4
     draws = "D #{state.draws}"
     draws_w = canvas.text_w(draws, Gfx::SMALL) + 16
     title_end = margin + canvas.text_w(round, Gfx::BOLD)
@@ -815,8 +736,8 @@ module RpsView
     canvas.text(margin, margin, "Round #{state.round} of #{state.rounds}", Theme::TEXT, Gfx::TITLE)
     right = width - margin
     right = draw_chip_right(canvas, right, margin + 4, 20, "Draws #{state.draws}", Theme::DIM) - 6
-    right = draw_chip_right(canvas, right, margin + 4, 20, "#{player_two_label} #{state.losses}", Theme::ORANGE) - 6
-    draw_chip_right(canvas, right, margin + 4, 20, "#{player_one_label} #{state.wins}", Theme::GREEN)
+    right = draw_chip_right(canvas, right, margin + 4, 20, "AI #{state.losses}", Theme::ORANGE) - 6
+    draw_chip_right(canvas, right, margin + 4, 20, "You #{state.wins}", Theme::GREEN)
     pills_w = draw_progress_pills(canvas, margin, margin + 34, :normal)
     seed = "Seed #{@seed}  •  #{phase_word}"
     seed_x = margin + pills_w + 10
@@ -1007,7 +928,7 @@ module RpsView
   def reveal_detail
     return 'R / P / S play  •  N starts a new match with the same seed' unless @message.empty?
     if state.phase == RpsState::MATCH_OVER
-      return "Final score: #{player_one_label} #{state.wins}, #{player_two_label} #{state.losses}, Draws #{state.draws}"
+      return "Final score: You #{state.wins}, AI #{state.losses}, Draws #{state.draws}"
     end
     return last_round_text if @last_round > 0
 
@@ -1015,29 +936,11 @@ module RpsView
   end
 
   def last_round_text
-    if @mode == RockPaperScissors::MODE_TWO_PLAYERS
-      outcome = if @last_outcome == RpsOutcome::WIN
-                  'Player 1 wins'
-                elsif @last_outcome == RpsOutcome::LOSS
-                  'Player 2 wins'
-                else
-                  'Draw'
-                end
-      return "P1 #{RpsMove.label(@last_move)} vs P2 #{RpsMove.label(@last_ai)} — #{outcome}"
-    end
     "You #{RpsMove.label(@last_move)} vs AI #{RpsMove.label(@last_ai)} — #{RpsOutcome.word(@last_outcome)}"
   end
 
   def match_result_text
-    if @mode == RockPaperScissors::MODE_TWO_PLAYERS
-      if state.wins > state.losses
-        "Match over — Player 1 wins! (#{state.wins}-#{state.losses}-#{state.draws})"
-      elsif state.losses > state.wins
-        "Match over — Player 2 wins! (#{state.wins}-#{state.losses}-#{state.draws})"
-      else
-        "Match over — draw (#{state.wins}-#{state.losses}-#{state.draws})"
-      end
-    elsif state.wins > state.losses
+    if state.wins > state.losses
       "Match over — you win! (#{state.wins}-#{state.losses}-#{state.draws})"
     elsif state.losses > state.wins
       "Match over — AI wins (#{state.wins}-#{state.losses}-#{state.draws})"
@@ -1065,8 +968,6 @@ module RpsView
 end
 
 class RockPaperScissors < App
-  MODE_COMPUTER = 1
-  MODE_TWO_PLAYERS = 2
   MOVE_COUNT = 3
   FOCUS_NEW = 3
   FOCUS_COUNT = 4
@@ -1077,7 +978,7 @@ class RockPaperScissors < App
   MOVE_COLORS = [0xFFF59E0B, 0xFF4C9AFF, 0xFF38D6C4].freeze
   REVEAL_TICKS = 20
 
-  attr_reader :authority, :focus, :seed, :rounds, :mode
+  attr_reader :authority, :focus, :seed, :rounds
 
   include RpsView
 
@@ -1102,38 +1003,24 @@ class RockPaperScissors < App
     @reveal_active = false
     @reveal_started_at = 0
     @round_results = []
-    @mode = MODE_COMPUTER
-    @two = RpsTwoPlayerMatch.new
-    @start = StartScreen.new(self, 'Five-round match')
+    @start = StartScreen.new(self, 'Five-round match against the CPU', 1)
     new_match
   end
 
   def start_open? = @start.open?
 
-  def start_game(players)
-    @mode = players == 2 ? MODE_TWO_PLAYERS : MODE_COMPUTER
+  def start_game(_players = 1)
     @start.close
     new_match
     invalidate
   end
 
-  def state
-    @mode == MODE_TWO_PLAYERS ? @two : @authority.state
-  end
-
-  def journal
-    @mode == MODE_TWO_PLAYERS ? @two.journal : @authority.journal
-  end
+  def state = @authority.state
+  def journal = @authority.journal
 
   # ---- actions ----
 
   def new_match
-    if @mode == MODE_TWO_PLAYERS
-      reset_round_visuals
-      @two.start(@seed, @rounds)
-      invalidate
-      return
-    end
     @authority.reset
     log = @authority.apply(RpsIntent.new_match(@seed, @rounds))
     if log.first && log.first['event'] == RpsEvent::REJECTED
@@ -1156,38 +1043,9 @@ class RockPaperScissors < App
   def play_move(move)
     return if @start.open?
 
-    if @mode == MODE_TWO_PLAYERS
-      play_two_player_move(move)
-      return
-    end
     log = @authority.apply(RpsIntent.play_move(move))
     @history_scroll = 0 unless log.empty?
     log.each { |event| consume_event(event) }
-    invalidate
-  end
-
-  def play_two_player_move(move)
-    result = @two.play_move(move)
-    @history_scroll = 0
-    if result == :first
-      @last_round = 0
-      @last_move = -1
-      @last_ai = -1
-      @last_outcome = -1
-      clear_animations
-      @message = 'Player 1 has chosen  •  Player 2: choose a move'
-    elsif result == :resolved
-      @last_round = @two.last_round
-      @last_move = @two.last_first
-      @last_ai = @two.last_second
-      @last_outcome = @two.last_outcome
-      @round_results[@two.last_round] = @two.last_outcome
-      @reveal_started_at = Port.ticks
-      @reveal_active = true
-      @message = ''
-    else
-      @message = 'The match is over. Press N for a new match.'
-    end
     invalidate
   end
 
@@ -1523,11 +1381,9 @@ class RockPaperScissors < App
     when RpsEvent::MATCH_STARTED
       "Match started: seed #{event['seed']}, #{event['rounds']} rounds"
     when RpsEvent::MOVE_ACCEPTED
-      picker = @mode == RockPaperScissors::MODE_TWO_PLAYERS ? 'P1' : 'you'
-      "Round #{event['round']}: #{picker} played #{RpsMove.label(event['move'])}"
+      "Round #{event['round']}: you played #{RpsMove.label(event['move'])}"
     when RpsEvent::AI_MOVED
-      picker = @mode == RockPaperScissors::MODE_TWO_PLAYERS ? 'P2' : 'AI'
-      "Round #{event['round']}: #{picker} played #{RpsMove.label(event['move'])}"
+      "Round #{event['round']}: AI played #{RpsMove.label(event['move'])}"
     when RpsEvent::ROUND_RESOLVED
       score = "#{event['wins']}-#{event['losses']}-#{event['draws']}"
       "Round #{event['round']}: #{RpsOutcome.word(event['result'])} — #{score}"

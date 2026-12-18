@@ -1075,10 +1075,7 @@ require_relative '../lib/start_screen'
 module ColorCubeStart
   include StartScreenHost
 
-  def start_game(players)
-    @mode = players == 2 ? ColorCube::MODE_TWO_PLAYERS : ColorCube::MODE_COMPUTER
-    @turn = 0
-    @winner = -1
+  def start_game(_players = 1)
     reset_cube
     @start.close
     invalidate
@@ -1090,13 +1087,6 @@ module ColorCubeStart
              else
                "Scrambled • #{@history.size} move#{'s' unless @history.size == 1}"
              end
-    if @mode == ColorCube::MODE_TWO_PLAYERS
-      status = if @winner >= 0
-                 "Player #{@winner + 1} solved it! Press N for a rematch"
-               else
-                 "Player #{@turn + 1}'s turn  •  #{status}"
-               end
-    end
     status = "#{status} • Last: #{@history[-1].to_singmaster}" unless @history.empty? || compact?
     color = @cube.solved? ? Theme::GREEN : Theme::TEXT
     if tiny? || compact?
@@ -1110,8 +1100,6 @@ end
 class ColorCube < App
   include ColorCubeStart
 
-  MODE_COMPUTER = 1
-  MODE_TWO_PLAYERS = 2
   TURN_CONTROLS = 18
   SCRAMBLE_CONTROL = 18
   RESET_CONTROL = 19
@@ -1147,7 +1135,7 @@ class ColorCube < App
   LABEL_DARK = 0xFF16171F
   LABEL_LIGHT = 0xFFFFFFFF
 
-  attr_reader :cube, :history, :scramble, :focus, :hot_control, :flash_face, :mode, :turn, :winner
+  attr_reader :cube, :history, :scramble, :focus, :hot_control, :flash_face
 
   def title = 'Color Cube'
   def icon_glyph = '■'
@@ -1164,30 +1152,18 @@ class ColorCube < App
     @hot_control = -1
     @flash_face = -1
     @flash_at = 0
-    @mode = MODE_COMPUTER
-    @turn = 0
-    @winner = -1
-    @start = StartScreen.new(self, 'Solve the scrambled cube')
+    @start = StartScreen.new(self, 'Solve the scrambled cube', 1)
   end
 
   # ---- actions ----
 
   def apply_move(move)
-    return if @mode == MODE_TWO_PLAYERS && @winner >= 0
-
     @cube.apply(move)
     @history << move
     @history.shift if @history.size > 64
     @focus = move.index
     @flash_face = move.face
     @flash_at = Port.ticks
-    if @mode == MODE_TWO_PLAYERS
-      if @cube.solved? && !@history.empty?
-        @winner = @turn
-      else
-        @turn = 1 - @turn
-      end
-    end
     invalidate
   end
 
@@ -1195,7 +1171,6 @@ class ColorCube < App
     @seed += 1
     @cube, @scramble = Cube.from_scramble(@seed, SCRAMBLE_TURNS)
     @history = []
-    @winner = -1
     clear_flash
     invalidate
   end
@@ -1204,8 +1179,6 @@ class ColorCube < App
     @cube = Cube.new
     @scramble = nil
     @history = []
-    @winner = -1
-    @turn = 0 if @mode == MODE_TWO_PLAYERS
     clear_flash
     invalidate
   end
@@ -1237,7 +1210,6 @@ class ColorCube < App
 
   def activate_control(control)
     return if @start.open? || control < 0 || control >= CONTROL_COUNT
-    return if @mode == MODE_TWO_PLAYERS && @winner >= 0 && control < SCRAMBLE_CONTROL
 
     @focus = control
     if control < TURN_CONTROLS

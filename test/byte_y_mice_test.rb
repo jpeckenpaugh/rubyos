@@ -825,27 +825,20 @@ class ByteYAppTest < Minitest::Test
     assert_empty app.instance_variable_get(:@dirty_cells)
   end
 
-  def test_app_opens_start_screen_and_two_player_input_alternates
+  def test_app_opens_single_player_start_screen
     app = ByteYMice.new
     win = FakeWindow.new
     app.window = win
     RubyOS.wm.focused = win
     assert app.start_open?
+    assert_equal 1, app.instance_variable_get(:@start).button_count
     app.draw(FakeCanvas.new)
-
-    app.key(KeyStub.new('2', '2'))
+    app.key(KeyStub.new('2', '2', false))
+    assert app.start_open?
+    app.key(KeyStub.new('enter', '', false))
     refute app.start_open?
-    assert_equal ByteYMice::MODE_TWO_PLAYERS, app.mode
-    assert_equal 0, app.turn
     app.key(KeyStub.new('right', '', false))
-    assert_equal 1, app.turn
-    app.key(KeyStub.new('.', '.', false))
-    assert_equal 0, app.turn
-
-    one = ByteYMice.new
-    one.window = FakeWindow.new
-    one.key(KeyStub.new('1', '1'))
-    refute one.start_open?
-    assert_equal ByteYMice::MODE_COMPUTER, one.mode
+    app.tick
+    assert_equal 1, app.game.tick_count
   end
 end

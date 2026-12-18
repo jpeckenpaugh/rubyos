@@ -548,30 +548,19 @@ class RockPaperScissorsTest < Minitest::Test
     end
   end
 
-  def test_app_opens_start_screen_and_two_player_match_resolves
+  def test_app_opens_single_player_start_screen
     app = RockPaperScissors.new
     assert app.start_open?
-    app.draw(FakeCanvas.new)
+    assert_equal 1, app.instance_variable_get(:@start).button_count
+    canvas = FakeCanvas.new
+    app.draw(canvas)
+    assert_includes canvas.calls.map(&:first), :text_center
     app.key(key('2', '2'))
+    assert app.start_open?
+    app.key(key('1', '1'))
     refute app.start_open?
-    assert_equal RockPaperScissors::MODE_TWO_PLAYERS, app.mode
-    assert_equal 1, app.state.round
-
+    assert_equal RpsState::PLAYING, app.state.phase
     app.key(key('r'))
-    assert_equal 1, app.state.round
-    assert_equal 0, app.state.wins
-    assert_equal 0, app.state.losses
-    assert_includes app.instance_variable_get(:@message), 'Player 2'
-
-    app.key(key('p'))
     assert_equal 2, app.state.round
-    assert_equal [0, 1, 0], [app.state.wins, app.state.losses, app.state.draws]
-    assert_equal RpsOutcome::LOSS, app.instance_variable_get(:@last_outcome)
-
-    one = RockPaperScissors.new
-    one.key(key('1', '1'))
-    refute one.start_open?
-    assert_equal RockPaperScissors::MODE_COMPUTER, one.mode
-    assert_equal RpsState::PLAYING, one.state.phase
   end
 end
