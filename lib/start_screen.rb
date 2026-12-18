@@ -1,3 +1,5 @@
+require_relative 'lodolite_gem'
+
 # The small Start screen shown when a game window opens. It offers one plug
 # button for a solo game, or one-player and two-player choices for a local
 # versus game, and calls the app's start_game(players) method.
@@ -14,6 +16,7 @@ class StartScreen
     @app = app
     @subtitle = subtitle
     @mode_count = mode_count < 1 ? 1 : mode_count
+    @gem = LodoliteGemIntro.new
     @open = true
     @focus = 0
     @hot = -1
@@ -22,8 +25,17 @@ class StartScreen
   def open? = @open
   def button_count = @mode_count
 
+  def tick
+    return false unless @gem.active?
+
+    changed = @gem.tick?(now_ticks)
+    @app.invalidate if changed
+    changed
+  end
+
   def open
     @open = true
+    @gem = LodoliteGemIntro.new
     @focus = 0
     @hot = -1
     @app.invalidate
@@ -98,6 +110,14 @@ class StartScreen
   def subtitle_h = compact? ? 0 : 20
   def show_subtitle? = !compact? && !@subtitle.empty?
 
+  def gem_size
+    return 24 if compact?
+
+    @app.height < 400 ? 64 : 128
+  end
+
+  def gem_gap = compact? ? 4 : 8
+
   def button_h
     return 42 unless compact?
 
@@ -120,14 +140,16 @@ class StartScreen
 
   def block_h
     buttons_h = (button_count * button_h) + ((button_count - 1) * button_gap)
-    title_h + (show_subtitle? ? subtitle_h : 0) + button_gap + buttons_h + button_gap + hint_h
+    gem_size + gem_gap + title_h + (show_subtitle? ? subtitle_h : 0) + button_gap + buttons_h +
+      button_gap + hint_h
   end
 
   def block_top = [(@app.height - block_h) / 2, margin].max
-  def subtitle_y = block_top + title_h
+  def title_y = block_top + gem_size + gem_gap
+  def subtitle_y = title_y + title_h
 
   def buttons_top
-    block_top + title_h + (show_subtitle? ? subtitle_h : 0) + button_gap
+    title_y + title_h + (show_subtitle? ? subtitle_h : 0) + button_gap
   end
 
   def button_rect(index)
@@ -145,16 +167,23 @@ class StartScreen
   def draw(canvas)
     canvas.clear(Theme::WINDOW)
     canvas.fill(0, 0, @app.width, 2, Theme::BLUE)
+    draw_gem(canvas)
     draw_title(canvas)
     draw_buttons(canvas)
     draw_hint(canvas) if hint_h > 0
+  end
+
+  def draw_gem(canvas)
+    size = gem_size
+    x = (@app.width - size) / 2
+    @gem.draw(canvas, x, block_top, size, now_ticks)
   end
 
   def draw_title(canvas)
     font = compact? ? Gfx::BOLD : Gfx::TITLE
     title = fit_text(canvas, @app.title.to_s, @app.width - (2 * margin), font)
     tw = canvas.text_w(title, font)
-    canvas.text((@app.width - tw) / 2, block_top, title, Theme::TEXT, font)
+    canvas.text((@app.width - tw) / 2, title_y, title, Theme::TEXT, font)
     return unless show_subtitle?
 
     sub = fit_text(canvas, @subtitle, @app.width - (2 * margin), Gfx::SMALL)
@@ -207,6 +236,10 @@ class StartScreen
     canvas.text((@app.width - tw) / 2, hint_y, text, Theme::DIM, Gfx::SMALL)
   end
 
+  def now_ticks
+    defined?(Port) ? Port.ticks : 0
+  end
+
   def fit_text(canvas, text, room, font)
     return text if room <= 0 || canvas.text_w(text, font) <= room
 
@@ -238,6 +271,13 @@ module StartScreenHost
     return false unless @start.open?
 
     @start.draw(canvas)
+    true
+  end
+
+  def start_tick?
+    return false unless @start.open?
+
+    @start.tick
     true
   end
 end

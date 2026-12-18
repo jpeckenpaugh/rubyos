@@ -69,6 +69,16 @@ module RubyOS
   self.sched = nil
 end
 
+class Canvas
+  attr_reader :w, :h, :px
+
+  def initialize(w, h, color = 0)
+    @w = w
+    @h = h
+    @px = Array.new(w * h, color)
+  end
+end
+
 require_relative '../apps/checkers'
 
 CheckersKeyStub = Struct.new(:name, :char)
@@ -86,6 +96,7 @@ class CheckersRecordingCanvas
   def clear(_color) = @calls += 1
   def rrect(*_args) = @calls += 1
   def rrect_line(*_args) = @calls += 1
+  def scale(*_args) = @calls += 1
   def fill(*_args) = @calls += 1
   def circle(*_args) = @calls += 1
   def button(*_args) = @calls += 1

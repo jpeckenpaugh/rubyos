@@ -1200,7 +1200,7 @@ class ColorCube < App
   end
 
   def tick
-    return if @start.open? || @flash_face < 0
+    return if start_tick? || @flash_face < 0
 
     clear_flash unless flash_animating?
     invalidate

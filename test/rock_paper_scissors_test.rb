@@ -77,6 +77,8 @@ class FakeCanvas
     @calls << [:text_center, x, y, w, h, str, color, font]
   end
 
+  def scale(src, x, y, w, h) = @calls << [:scale, src, x, y, w, h]
+
   def button(x, y, w, h, label, hot: false, primary: false)
     @calls << [:button, x, y, w, h, label, hot, primary]
   end
@@ -89,6 +91,16 @@ module Port
 
   def self.ticks=(value)
     @ticks = value
+  end
+end
+
+class Canvas
+  attr_reader :w, :h, :px
+
+  def initialize(w, h, color = 0)
+    @w = w
+    @h = h
+    @px = Array.new(w * h, color)
   end
 end
 

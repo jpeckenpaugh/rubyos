@@ -968,6 +968,8 @@ module RpsView
 end
 
 class RockPaperScissors < App
+  include StartScreenHost
+
   MOVE_COUNT = 3
   FOCUS_NEW = 3
   FOCUS_COUNT = 4
@@ -1092,7 +1094,7 @@ class RockPaperScissors < App
   end
 
   def tick
-    return if @start.open? || !@reveal_active
+    return if start_tick? || !@reveal_active
 
     clear_animations unless reveal_animating?
     invalidate

@@ -1,3 +1,5 @@
+require_relative '../lib/lodolite_gem'
+
 # Lodolite Games: the launcher for the deterministic game engines ported from
 # ldlt-games. Each card opens the game as its own window; the launcher stays
 # open so another game can be chosen.
@@ -505,7 +507,33 @@ class LodoliteInfoPanel
   end
 end
 
+module LodoliteGemHost
+  def tick
+    invalidate if @gem_intro.tick?(Port.ticks)
+  end
+
+  def draw_gem(canvas)
+    x = width - margin - LodoliteGames::GEM_SIZE
+    y = (header_h - LodoliteGames::GEM_SIZE) / 2
+    @gem_intro.draw(canvas, x, y, LodoliteGames::GEM_SIZE, Port.ticks)
+  end
+
+  def draw_footer(canvas)
+    return if compact?
+
+    color = copied? ? Theme::GREEN : Theme::DIM
+    bx = info_button_rect[0]
+    UI.text_fit(canvas, margin, height - 23, footer_text, bx - margin - 12, color, Gfx::SMALL)
+  end
+
+  def draw_info_button(canvas)
+    @info.draw_info_button(canvas, info_focused?)
+  end
+end
+
 class LodoliteGames < App
+  include LodoliteGemHost
+
   GAME_NAMES = ['Chess', 'Checkers', 'Color Cube', 'Theseus', 'Rock Paper Scissors',
                 'Tic-Tac-Toe', 'Byte-Y-Mice'].freeze
   GAME_BLURBS = ['Full rules vs the computer', 'English Draughts with captures',
@@ -522,7 +550,8 @@ class LodoliteGames < App
   CARD_MIN_H = 44
   CARD_MAX_H = 90
   LIST_ROW_H = 26
-  HEADER_H = 68
+  HEADER_H = 132
+  GEM_SIZE = 128
   COMPACT_HEADER_H = 34
   FOOTER_H = 28
   FOCUS_GAMES = 0
@@ -541,6 +570,7 @@ class LodoliteGames < App
     @last_opened = ''
     @focus_target = FOCUS_GAMES
     @info = LodoliteInfoPanel.new(self)
+    @gem_intro = LodoliteGemIntro.new
   end
 
   def hovered_index = @hover
@@ -828,6 +858,7 @@ class LodoliteGames < App
       canvas.text(margin, 8, 'Lodolite Games', Theme::TEXT, Gfx::TITLE)
       canvas.text(margin, 36, 'Seven deterministic game engines, ported to RubyOS',
                   Theme::DIM, Gfx::SMALL)
+      draw_gem(canvas)
     end
     draw_info_button(canvas)
   end
@@ -1082,17 +1113,5 @@ class LodoliteGames < App
                   [((size * 6) / 100), 1].max, 0xFFE39B2D)
     canvas.circle(x + ((size * 85) / 100), y + ((size * 62) / 100),
                   [((size * 5) / 100), 1].max, 0xFFE39B2D)
-  end
-
-  def draw_footer(canvas)
-    return if compact?
-
-    color = copied? ? Theme::GREEN : Theme::DIM
-    bx = info_button_rect[0]
-    UI.text_fit(canvas, margin, height - 23, footer_text, bx - margin - 12, color, Gfx::SMALL)
-  end
-
-  def draw_info_button(canvas)
-    @info.draw_info_button(canvas, info_focused?)
   end
 end

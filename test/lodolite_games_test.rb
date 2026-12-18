@@ -101,6 +101,7 @@ class FakeCanvas
   def fill(x, y, w, h, color) = record(:fill, x, y, w, h, color)
   def shadow(x, y, w, h, radius, size, alpha) = record(:shadow, x, y, w, h, radius, size, alpha)
   def clip(x, y, w, h) = record(:clip, x, y, w, h)
+  def scale(src, x, y, w, h) = record(:scale, src, x, y, w, h)
   def noclip = record(:noclip)
 
   def text_center(x, y, w, h, str, color, font)
@@ -136,12 +137,31 @@ module RubyOS
   end
 end
 
+module Port
+  class << self
+    attr_accessor :ticks
+  end
+
+  self.ticks = 0
+end
+
+class Canvas
+  attr_reader :w, :h, :px
+
+  def initialize(w, h, color = 0)
+    @w = w
+    @h = h
+    @px = Array.new(w * h, color)
+  end
+end
+
 require_relative '../apps/lodolite_games'
 
 class LodoliteGamesTest < Minitest::Test
   Event = Struct.new(:name, :char, :kind, :x, :y, :wheel, :shift)
 
   def setup
+    Port.ticks = 0
     RubyOS.launched = []
     RubyOS.opened_urls = []
     Clipboard.text = +''
@@ -174,18 +194,20 @@ class LodoliteGamesTest < Minitest::Test
   end
 
   def test_mouse_click_on_card_launches_and_sets_focus
-    @games.mouse(Event.new('down', '', 'down', 50, 90, nil))
+    x, y, w, h = @games.rect_for(0)
+    @games.mouse(Event.new('down', '', 'down', x + (w / 2), y + (h / 2), nil))
     assert_equal ['Chess'], RubyOS.launched
     key('enter')
     assert_equal %w[Chess Chess], RubyOS.launched
   end
 
   def test_hover_and_leave_clear_state
-    @games.mouse(Event.new('move', '', 'move', 50, 90, nil))
+    x, y, w, h = @games.rect_for(0)
+    @games.mouse(Event.new('move', '', 'move', x + (w / 2), y + (h / 2), nil))
     assert_equal 0, @games.hovered_index
     @games.mouse(Event.new('leave', '', 'leave', 0, 0, nil))
     assert_equal(-1, @games.hovered_index)
-    @games.mouse(Event.new('move', '', 'move', 50, 90, nil))
+    @games.mouse(Event.new('move', '', 'move', x + (w / 2), y + (h / 2), nil))
     @games.mouse(Event.new('move', '', 'move', -1, -1, nil))
     assert_equal(-1, @games.hovered_index)
     key('1', '1')
@@ -474,6 +496,25 @@ class LodoliteGamesTest < Minitest::Test
     canvas = FakeCanvas.new
     @games.draw(canvas)
     assert_focus_ring_at(canvas, @games.link_rects[1])
+  end
+
+  def test_gem_intro_draws_in_header_and_finishes
+    assert_equal [256, 256], [LodoliteGem.image.w, LodoliteGem.image.h]
+    canvas = FakeCanvas.new
+    @games.draw(canvas)
+    assert(canvas.calls.any? { |name, _args| name == :scale })
+    intro = @games.instance_variable_get(:@gem_intro)
+    assert intro.active?
+    Port.ticks = 25
+    @games.tick
+    assert intro.active?
+    Port.ticks = 50
+    @games.tick
+    refute intro.active?
+    final = FakeCanvas.new
+    @games.draw(final)
+    scale = final.calls.find { |name, _args| name == :scale }
+    assert_equal [LodoliteGames::GEM_SIZE, LodoliteGames::GEM_SIZE], scale[1][3, 2]
   end
 
   private

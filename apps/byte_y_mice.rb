@@ -1825,7 +1825,7 @@ class ByteYMice < App
 
   # The engine advances from tick in bounded slices, never from draw.
   def tick
-    return if @start.open?
+    return if start_tick?
 
     focused = RubyOS.wm.focused == window
     if focused != @focused

@@ -17,6 +17,16 @@ class App
   def height = @window ? @window.ch : initial_size[1]
 end
 
+class Canvas
+  attr_reader :w, :h, :px
+
+  def initialize(w, h, color = 0)
+    @w = w
+    @h = h
+    @px = Array.new(w * h, color)
+  end
+end
+
 require_relative '../apps/byte_y_mice'
 
 module Port
@@ -558,6 +568,7 @@ class ByteYAppTest < Minitest::Test
     def fill(_x, _y, _w, _h, _c) = @calls += 1
     def rrect(_x, _y, _w, _h, _r, _c) = @calls += 1
     def rrect_line(_x, _y, _w, _h, _r, _c) = @calls += 1
+    def scale(*_args) = @calls += 1
 
     def line(_x0, _y0, _x1, _y1, _c) = @calls += 1
 

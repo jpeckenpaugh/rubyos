@@ -1596,6 +1596,7 @@ class TheseusAboutPanel
 end
 
 class Theseus < App
+  include StartScreenHost
   include TheseusRules
   include TheseusUi
   include TheseusGeometry
@@ -1928,7 +1929,7 @@ class Theseus < App
   end
 
   def tick
-    return if @start.open?
+    return if start_tick?
 
     now = Port.ticks
     update_focus(now)

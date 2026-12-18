@@ -1323,7 +1323,7 @@ class Chess < App
   # ---- events ----
 
   def tick
-    return if @closed || @start.open?
+    return if @closed || start_tick?
 
     advance_ai
     advance_animation

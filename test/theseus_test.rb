@@ -1428,6 +1428,30 @@ class TheseusOptionsTest < Minitest::Test
     assert_match(/Random maze: Medium/, app.instance_variable_get(:@message))
   end
 
+  def test_title_screen_gem_grows_and_fades_in
+    Port.ticks = 0
+    app = Theseus.new
+    canvas = FakeCanvas.new
+    app.draw(canvas)
+    gem_scale = canvas.calls.find { |name, _args| name == :scale }
+    refute_nil gem_scale
+    assert_equal LodoliteGem.image, gem_scale[1][0]
+    assert_operator gem_scale[1][3], :<, 128
+    assert(canvas.calls.any? { |name, args| name == :fill && (args[4] >> 24) > 0 })
+    intro = app.instance_variable_get(:@start).instance_variable_get(:@gem)
+    assert intro.active?
+    Port.ticks = 25
+    app.tick
+    assert intro.active?
+    Port.ticks = 50
+    app.tick
+    refute intro.active?
+    final = FakeCanvas.new
+    app.draw(final)
+    scale = final.calls.find { |name, _args| name == :scale }
+    assert_equal [128, 128], scale[1][3, 2]
+  end
+
   def test_about_is_available_on_title_screen_and_pauses_there
     app = Theseus.new
     assert app.start_open?

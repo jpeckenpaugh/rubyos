@@ -1127,6 +1127,7 @@ end
 
 class Checkers < App
   include CheckersVisuals
+  include StartScreenHost
 
   MODE_TWO_PLAYERS = 0
   MODE_COMPUTER = 1
@@ -1441,7 +1442,7 @@ class Checkers < App
   end
 
   def tick
-    return if @closed || @start.open?
+    return if @closed || start_tick?
 
     now = Port.ticks
     return if now == @last_tick

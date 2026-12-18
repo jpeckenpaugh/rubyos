@@ -79,10 +79,13 @@ end
 
 # Records drawing calls, so a draw covers every branch without a framebuffer.
 class Canvas
-  attr_reader :calls
+  attr_reader :calls, :w, :h, :px
 
-  def initialize
+  def initialize(w = 0, h = 0, color = 0)
     @calls = 0
+    @w = w
+    @h = h
+    @px = Array.new(w * h, color)
   end
 
   def clear(_color) = @calls += 1
@@ -90,6 +93,7 @@ class Canvas
   def rrect(*_args) = @calls += 1
   def rrect_line(*_args) = @calls += 1
   def button(*_args, **_kwargs) = @calls += 1
+  def scale(*_args) = @calls += 1
   def clip(*_args) = @calls += 1
   def noclip = @calls += 1
   def text_center(*_args) = @calls += 1

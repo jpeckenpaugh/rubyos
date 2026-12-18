@@ -334,6 +334,8 @@ module TicTacToeCpu
 end
 
 class TicTacToe < App
+  include StartScreenHost
+
   MODE_TWO_PLAYERS = 0
   MODE_COMPUTER = 1
   NEXT_BUTTON = 0
@@ -452,7 +454,7 @@ class TicTacToe < App
   end
 
   def tick
-    return if @start.open? || @placed_cell < 0
+    return if start_tick? || @placed_cell < 0
 
     clear_animation unless placement_animating?
     invalidate
