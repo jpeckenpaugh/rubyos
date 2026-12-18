@@ -1268,3 +1268,195 @@ class TheseusAboutTest < Minitest::Test
     assert_equal 0, one.instance_variable_get(:@steps)
   end
 end
+
+class TheseusOptionsTest < Minitest::Test
+  include TheseusTestSupport
+
+  def generated_maze_solution_path(app)
+    distances = TheseusMazes.distances_from(app.machine.maze, app.start_cell.index)
+    distances[app.goal_cell.index]
+  end
+
+  def test_historical_layout_presets_parse_and_include_all_five_reference_names
+    assert_equal ['Default', 'Getty', 'Trace', 'Film I', 'Film II', 'Film IIa'],
+                 TheseusMazes::LAYOUT_LABELS
+    TheseusMazes::LAYOUT_COUNT.times do |index|
+      maze = TheseusMazes.maze_for_layout(index)
+      distances = TheseusMazes.distances_from(maze, 0)
+      assert_equal 25, distances.size
+      refute(distances.any? { |distance| distance < 0 })
+      assert_operator distances[24], :>, 0
+    end
+    assert_equal 'Getty', TheseusMazes.layout_label(1)
+    assert_equal 'Film I', TheseusMazes.layout_label(3)
+  end
+
+  def test_generated_mazes_are_connected_solvable_and_cover_difficulty_bands
+    lengths = []
+    3.times { lengths << [] }
+    12.times do |sample|
+      TheseusMazes::DIFFICULTY_COUNT.times do |difficulty|
+        result = TheseusMazes.generate(difficulty, 1000 + (sample * 97))
+        distances = TheseusMazes.distances_from(result.maze, result.start_cell.index)
+        refute(distances.any? { |distance| distance < 0 })
+        assert_equal result.path_length, distances[result.goal_cell.index]
+        refute_equal result.start_cell, result.goal_cell
+        assert_equal TheseusMaze::BOUNDARY_H, result.maze.horizontal_mask & TheseusMaze::BOUNDARY_H
+        assert_equal TheseusMaze::BOUNDARY_V, result.maze.vertical_mask & TheseusMaze::BOUNDARY_V
+        assert_operator result.path_length, :>=, TheseusMazes::MIN_PATH[difficulty]
+        assert_operator result.path_length, :<=, TheseusMazes::MAX_PATH[difficulty]
+        lengths[difficulty] << result.path_length
+      end
+    end
+    assert_operator lengths[0].max, :<, lengths[2].min
+    assert_operator lengths[1].min, :>, lengths[0].max
+  end
+
+  def test_keyboard_shortcuts_cycle_layout_difficulty_and_randomize
+    app = new_app
+    assert_equal 'Default', app.layout_name
+    app.key(key('m', 'm'))
+    assert_equal 1, app.layout_index
+    assert_equal 'Getty', app.layout_name
+    assert_equal TheseusMazes.maze_for_layout(1).horizontal_mask, app.machine.maze.horizontal_mask
+    assert_equal cell(0, 0), app.start_cell
+    assert_equal cell(4, 4), app.goal_cell
+    app.key(key('m', 'm', shift: true))
+    assert_equal 'Default', app.layout_name
+
+    app.key(key('d', 'd'))
+    assert_equal 1, app.difficulty
+    assert_equal 'Medium', app.difficulty_name
+    app.key(key('d', 'd', shift: true))
+    assert_equal 0, app.difficulty
+
+    app.key(key('g', 'g'))
+    assert app.layout_random
+    assert_equal 'Random', app.layout_name
+    assert_match(/Random maze: Easy \(path \d+\)/, app.instance_variable_get(:@message))
+    distance = generated_maze_solution_path(app)
+    assert_operator distance, :>=, TheseusMazes::MIN_PATH[0]
+    assert_operator distance, :<=, TheseusMazes::MAX_PATH[0]
+    assert_equal 0, app.instance_variable_get(:@steps)
+  end
+
+  def test_randomize_resets_progress_and_difficulty_changes_future_mazes
+    app = new_app
+    app.key(key('space'))
+    assert_equal 1, app.instance_variable_get(:@steps)
+    app.key(key('d', 'd'))
+    app.key(key('d', 'd'))
+    assert_equal 2, app.difficulty
+    app.key(key('g', 'g'))
+    assert_equal 0, app.instance_variable_get(:@steps)
+    assert_empty app.instance_variable_get(:@trail)
+    assert_match(/Random maze: Hard \(path \d+\)/, app.instance_variable_get(:@message))
+    distance = generated_maze_solution_path(app)
+    assert_operator distance, :>=, TheseusMazes::MIN_PATH[2]
+    assert_operator distance, :<=, TheseusMazes::MAX_PATH[2]
+  end
+
+  def test_search_behaviors_cycle_and_run_on_the_same_maze
+    app = new_app
+    maze_h = app.machine.maze.horizontal_mask
+    maze_v = app.machine.maze.vertical_mask
+    assert_equal TheseusSearch::HISTORICAL, app.behavior
+
+    app.key(key('b', 'b'))
+    assert_equal TheseusSearch::HISTORICAL_CCW, app.behavior
+    assert_equal TheseusRules::COUNTER_CLOCKWISE, app.machine.turn
+    assert_equal maze_h, app.machine.maze.horizontal_mask
+    assert_equal maze_v, app.machine.maze.vertical_mask
+
+    app.key(key('b', 'b'))
+    assert_equal TheseusSearch::RANDOM_OPEN, app.behavior
+    assert_equal TheseusRules::CLOCKWISE, app.machine.turn
+    before = app.machine.position.index
+    app.key(key('space'))
+    assert_equal 1, app.instance_variable_get(:@steps)
+    refute_equal before, app.machine.position.index
+
+    app.key(key('b', 'b'))
+    assert_equal TheseusSearch::WALL_FOLLOWER, app.behavior
+    assert_equal 0, app.instance_variable_get(:@steps)
+    app.key(key('space'))
+    assert_equal 1, app.instance_variable_get(:@steps)
+    assert app.machine.run_moves >= 1
+
+    app.key(key('b', 'b'))
+    assert_equal TheseusSearch::HISTORICAL, app.behavior
+    assert_equal 'Running Shannon\'s autopilot...', app.running_policy_text
+  end
+
+  def test_wall_follower_prefers_left_then_forward_right_and_back
+    maze = TheseusMaze.open
+    machine = TheseusMachine.new(maze, cell(2, 2), cell(4, 4))
+    assert_equal TheseusRules::NORTH, TheseusSearch.next_direction(TheseusSearch::WALL_FOLLOWER, machine, nil)
+    machine.apply(TheseusRules::WEST)
+    assert_equal TheseusRules::SOUTH, TheseusSearch.next_direction(TheseusSearch::WALL_FOLLOWER, machine, nil)
+  end
+
+  def test_option_buttons_click_hover_and_fit_compact_window
+    app = new_app
+    app.force_width = 200
+    app.force_height = 120
+    assert app.compact?
+    4.times do |index|
+      x, y, w, h = app.option_button_rect(index)
+      assert_operator w, :>, 0
+      assert_operator x, :>=, 0
+      assert_operator x + w, :<=, 200
+      assert_operator y + h, :<=, 120
+    end
+    assert_operator app.board_side, :>=, 25
+    assert_operator app.cell_size, :>=, 4
+    canvas = FakeCanvas.new
+    app.draw(canvas)
+    assert(canvas.calls.any? { |name, args| name == :button && args[4] == 'Rand' })
+
+    app.force_width = 520
+    app.force_height = 560
+    rect = app.option_button_rect(2)
+    app.mouse(MouseStub.new('move', rect[0] + 2, rect[1] + 2))
+    assert_equal 2, app.hot_option
+    app.mouse(MouseStub.new('down', rect[0] + 2, rect[1] + 2))
+    assert_equal 1, app.difficulty
+    app.mouse(MouseStub.new('leave', 0, 0))
+    assert_equal(-1, app.hot_option)
+
+    app.mouse(MouseStub.new('down', app.option_button_rect(0)[0] + 2,
+                            app.option_button_rect(0)[1] + 2))
+    assert app.layout_random
+    assert_match(/Random maze: Medium/, app.instance_variable_get(:@message))
+  end
+
+  def test_about_is_available_on_title_screen_and_pauses_there
+    app = Theseus.new
+    assert app.start_open?
+    canvas = FakeCanvas.new
+    app.draw(canvas)
+    assert(canvas.calls.any? { |name, args| name == :button && args[4] == 'About' })
+    rect = app.about_button_rect
+    app.mouse(MouseStub.new('move', rect[0] + 2, rect[1] + 2))
+    assert app.hot_about
+    app.mouse(MouseStub.new('down', rect[0] + 2, rect[1] + 2))
+    assert app.about_open?
+    assert app.start_open?
+    overlay = FakeCanvas.new
+    app.draw(overlay)
+    assert_includes overlay.texts.join("\n"), 'About Theseus'
+    app.key(key('esc'))
+    refute app.about_open?
+    assert app.start_open?
+    assert_equal 0, app.instance_variable_get(:@steps)
+
+    app.key(key('a', 'a'))
+    assert app.about_open?
+    app.key(key('esc'))
+    refute app.about_open?
+    assert app.start_open?
+    app.key(key('2', '2'))
+    refute app.start_open?
+    assert_equal Theseus::MODE_TWO_PLAYERS, app.mode
+  end
+end

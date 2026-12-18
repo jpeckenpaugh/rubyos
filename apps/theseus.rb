@@ -265,6 +265,8 @@ class TheseusMaze
   end
 end
 
+require_relative 'theseus_mazes'
+
 # Outcome of one apply or autopilot_step.
 class TheseusStepResult
   attr_reader :valid, :moved, :bumped, :reached_goal, :timed_out,
@@ -522,19 +524,8 @@ module TheseusUi
   STEP_TICKS = 12
   MOVE_TICKS = 12
   SOLVE_PULSE_TICKS = 120
-  DEFAULT_MAZE = [
-    '+--+--+--+--+--+',
-    '|              |',
-    '+  +--+--+  +  +',
-    '|              |',
-    '+--+  +--+--+  +',
-    '|     |        |',
-    '+  +  +--+  +  +',
-    '|  |     |     |',
-    '+  +--+  +--+  +',
-    '|              |',
-    '+--+--+--+--+--+'
-  ].join("\n").freeze
+  DEFAULT_MAZE = TheseusMazes::DEFAULT_MAZE
+  OPTION_BUTTON_COUNT = 4
 end
 
 # Geometry and hit testing for the 5x5 board and the button rows.
@@ -547,9 +538,12 @@ module TheseusGeometry
   def gap = compact? ? 4 : 8
   def mode_button_h = compact? ? 18 : 26
   def action_button_h = compact? ? 20 : 32
+  def option_button_h = compact? ? 16 : 26
   def mode_button_w = [((width - (2 * margin)) - (2 * gap)) / 3, 20].max.clamp(20, 110)
   def action_button_w = [((width - (2 * margin)) - (3 * gap)) / 4, 20].max.clamp(20, 100)
+  def option_button_w = [((width - (2 * margin)) - (3 * gap)) / 4, 20].max
   def mode_y = compact? ? 20 : 54
+  def option_y = mode_y + mode_button_h + (compact? ? 2 : 6)
   def action_y = compact? ? height - 4 - action_button_h : height - 76
 
   def mode_button_rect(index)
@@ -562,6 +556,12 @@ module TheseusGeometry
     total = (ACTION_LABELS.size * action_button_w) + ((ACTION_LABELS.size - 1) * gap)
     x = ((width - total) / 2) + (index * (action_button_w + gap))
     [x, action_y, action_button_w, action_button_h]
+  end
+
+  def option_button_rect(index)
+    total = (option_button_w * 4) + (gap * 3)
+    x = ((width - total) / 2) + (index * (option_button_w + gap))
+    [x, option_y, option_button_w, option_button_h]
   end
 
   def mode_button_at(x, y)
@@ -584,6 +584,16 @@ module TheseusGeometry
     -1
   end
 
+  def option_button_at(x, y)
+    index = 0
+    while index < 4
+      return index if UI.inside?(option_button_rect(index), x, y)
+
+      index += 1
+    end
+    -1
+  end
+
   def about_button_w = compact? ? 42 : 54
   def about_button_h = compact? ? 18 : 22
 
@@ -593,7 +603,7 @@ module TheseusGeometry
 
   def about_button_at?(x, y) = UI.inside?(about_button_rect, x, y)
 
-  def board_top = compact? ? mode_y + mode_button_h + 3 : mode_y + mode_button_h + 8
+  def board_top = option_y + option_button_h + (compact? ? 3 : 8)
   def board_bottom = compact? ? action_y - 3 : action_y - 8
 
   def board_side
@@ -980,16 +990,29 @@ module TheseusPainting
   def draw(canvas)
     if @start.open?
       @start.draw(canvas)
+      @about.draw(canvas) if about_open?
+      draw_about_button(canvas)
       return
     end
     canvas.clear(Theme::WINDOW)
     draw_header(canvas)
+    draw_options(canvas)
     draw_board(canvas)
     draw_footer(canvas)
     return unless about_open?
 
     @about.draw(canvas)
     draw_about_button(canvas)
+  end
+
+  def draw_options(canvas)
+    index = 0
+    while index < 4
+      x, y, w, h = option_button_rect(index)
+      primary = index == 0 || (index == 3 && !TheseusSearch.historical?(@behavior))
+      canvas.button(x, y, w, h, option_label(index), hot: @hot_option == index, primary: primary)
+      index += 1
+    end
   end
 
   def draw_header(canvas)
@@ -1038,7 +1061,7 @@ module TheseusPainting
     if @retracing
       'Retracing the learned route...'
     elsif @running
-      "Running Shannon's autopilot..."
+      running_policy_text
     else
       'Edit the maze, then press Step or Run.'
     end
@@ -1189,7 +1212,7 @@ module TheseusPainting
     return if compact?
 
     hint1 = mode_hint
-    hint2 = 'S step • P run • T trace • R reset • A about • 1-3 edit • Shift+arrows wall'
+    hint2 = 'S step • P run • T trace • R reset • G random • M maze • D diff • B search • A about'
     UI.text_fit(canvas, margin, action_y + action_button_h + 5, hint1, width - (2 * margin),
                 Theme::DIM, Gfx::SMALL)
     UI.text_fit(canvas, margin, action_y + action_button_h + 19, hint2, width - (2 * margin),
@@ -1591,9 +1614,11 @@ class Theseus < App
   include TheseusGeometry
   include TheseusVisuals
   include TheseusPainting
+  include TheseusOptions
 
   attr_reader :machine, :start_cell, :goal_cell, :edit_mode, :cursor, :running, :retracing, :solved,
-              :hot_mode, :hot_action, :hot_cell, :hot_wall, :hot_about, :about, :mode, :turn, :winner
+              :hot_mode, :hot_action, :hot_cell, :hot_wall, :hot_about, :about, :mode, :turn, :winner,
+              :layout_index, :layout_random, :difficulty, :behavior, :hot_option
 
   def title = 'Theseus'
   def icon_glyph = '◆'
@@ -1632,6 +1657,7 @@ class Theseus < App
     @mode = MODE_COMPUTER
     @turn = 0
     @winner = -1
+    init_theseus_options
     @start = StartScreen.new(self, 'Guide the mouse through the maze')
   end
 
@@ -1778,6 +1804,7 @@ class Theseus < App
     cancel_motion
     @winner = -1
     @turn = 0
+    @rng = TheseusRng.new(@random_seed)
     @machine.reset_memory(EAST)
     @machine.start_explore(@start_cell)
     @solved = false
@@ -1793,7 +1820,7 @@ class Theseus < App
   end
 
   def advance_autopilot
-    result = @machine.autopilot_step
+    result = policy_step
     if result.nil?
       stop_animation
       @solved = true
@@ -1960,14 +1987,20 @@ class Theseus < App
   end
 
   def key(event)
-    if @start.open?
-      @start.key(event)
-      return
-    end
     if @about.open?
       about_key(event)
       return
     end
+    if @start.open?
+      if %w[a A].include?(event.name)
+        open_about
+      else
+        @start.key(event)
+      end
+      return
+    end
+    return if option_key?(event)
+
     case event.name
     when 'a', 'A' then open_about
     when 'left', 'right', 'up', 'down' then arrow_key(event)
@@ -2010,12 +2043,12 @@ class Theseus < App
   end
 
   def mouse(event)
-    if @start.open?
-      @start.mouse(event)
-      return
-    end
     if @about.open?
       about_mouse(event)
+      return
+    end
+    if @start.open?
+      title_mouse(event)
       return
     end
     if event.kind == 'down' && about_button_at?(event.x, event.y)
@@ -2034,11 +2067,32 @@ class Theseus < App
     end
   end
 
+  def title_mouse(event)
+    if event.kind == 'leave' || (event.kind == 'move' && event.x < 0 && event.y < 0)
+      clear_hover
+      @start.mouse(event)
+      return
+    end
+    about = about_button_at?(event.x, event.y)
+    if about != @hot_about
+      @hot_about = about
+      invalidate
+    end
+    if about
+      @start.clear_hover
+      open_about if event.kind == 'down'
+      return
+    end
+    @start.mouse(event)
+  end
+
   def clear_hover
-    return if @hot_mode < 0 && @hot_action < 0 && @hot_cell < 0 && @hot_wall.nil? && !@hot_about
+    return if @hot_mode < 0 && @hot_action < 0 && @hot_cell < 0 && @hot_wall.nil? &&
+              !@hot_about && @hot_option < 0
 
     @hot_mode = -1
     @hot_action = -1
+    @hot_option = -1
     @hot_cell = -1
     @hot_wall = nil
     @hot_about = false
@@ -2047,16 +2101,18 @@ class Theseus < App
 
   def hover_at(x, y)
     about = about_button_at?(x, y)
+    option = about ? -1 : option_button_at(x, y)
     mode = about ? -1 : mode_button_at(x, y)
     action = about ? -1 : action_button_at(x, y)
     cell = about ? -1 : cell_at(x, y)
     wall = @edit_mode == WALL_MODE && !about ? wall_at(x, y) : nil
     hot_cell = @edit_mode == WALL_MODE || about ? -1 : cell
-    return if mode == @hot_mode && action == @hot_action && hot_cell == @hot_cell &&
-              wall == @hot_wall && about == @hot_about
+    return if mode == @hot_mode && action == @hot_action && option == @hot_option &&
+              hot_cell == @hot_cell && wall == @hot_wall && about == @hot_about
 
     @hot_mode = mode
     @hot_action = action
+    @hot_option = option
     @hot_cell = hot_cell
     @hot_wall = wall
     @hot_about = about
@@ -2065,6 +2121,9 @@ class Theseus < App
 
   def press_at(x, y)
     return open_about if about_button_at?(x, y)
+
+    option = option_button_at(x, y)
+    return activate_option(option) if option >= 0
 
     action = action_button_at(x, y)
     return activate_action(action) if action >= 0
