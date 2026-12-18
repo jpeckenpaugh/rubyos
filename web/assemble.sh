@@ -12,7 +12,8 @@ mkdir -p "$OUT/qemu" "$OUT/rom" "$OUT/vendor"
 cp web/*.html web/*.js web/style.css "$OUT/"
 mkdir -p "$OUT/scenarios"
 cp apps/checkers.rb "$OUT/scenarios/checkers.rb"
-cp build-wasm/site/rubyos.js build-wasm/site/rubyos.wasm "$OUT/"
+cp build-wasm/site/rubyos.js build-wasm/site/rubyos.wasm \
+  build-wasm/site/rubyos32.js build-wasm/site/rubyos32.wasm "$OUT/"
 cp web/vendor/* "$OUT/vendor/"
 cp build/rubyos.elf "$OUT/"
 cp build/rubyos.iso "$OUT/" 2>/dev/null || true

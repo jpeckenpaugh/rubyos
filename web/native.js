@@ -2,7 +2,7 @@
 // and a dashboard of 1 to 3 independent RubyOS instances fitted to the host
 // viewport. Each instance lives in its own worker, memory, canvas and
 // input/screen connection (see instance.js).
-import { createInstance, VIEWPORTS } from './instance.js?v=0.3.1b';
+import { createInstance, requestedWasm, VIEWPORTS } from './instance.js?v=0.3.1b';
 import { createScenarioDriver, scenarioCanDrive } from './driver.js?v=0.3.1b';
 import {
   WIRE_LIST_URL,
@@ -58,6 +58,7 @@ const chooser = document.getElementById('chooser');
 const globalLog = document.getElementById('log');
 const instanceLogs = document.getElementById('instance-logs');
 const focusName = document.getElementById('focus-name');
+const wasmBuildSelect = document.getElementById('wasm-build');
 const wireButton = document.getElementById('wire');
 const wirePopover = document.getElementById('wire-popover');
 const wireClose = document.getElementById('wire-close');
@@ -1222,6 +1223,31 @@ document.getElementById('fullscreen')?.addEventListener('click', () => {
     instance.notice(`Full screen is not available: ${error.message ?? error}`, 3000);
   });
 });
+
+function setWasmBuild(value) {
+  const build = value === '32' ? '32' : '64';
+  if (wasmBuildSelect) wasmBuildSelect.value = build;
+  const params = new URLSearchParams(location.search);
+  params.set('wasm', build);
+  const query = params.toString();
+  history.replaceState(null, '', `${query ? `?${query}` : ''}${location.hash}`);
+  if (!active.length) return;
+  const scenarioId = activeScenarioId;
+  if (scenarioId && Object.hasOwn(SCENARIOS, scenarioId)) {
+    bootSelection(SCENARIOS[scenarioId].views, {
+      updateUrl: false,
+      scenario: scenarioId,
+      drive: Boolean(currentDriveRequested && scenarioCanDrive(scenarioId)),
+    });
+  } else {
+    bootSelection([...currentViews], { updateUrl: false, scenario: null });
+  }
+}
+
+if (wasmBuildSelect) {
+  wasmBuildSelect.value = requestedWasm();
+  wasmBuildSelect.addEventListener('change', () => setWasmBuild(wasmBuildSelect.value));
+}
 
 document.getElementById('info')?.addEventListener('click', () => showAbout());
 document.getElementById('experiences')?.addEventListener('click', () => showChooser());

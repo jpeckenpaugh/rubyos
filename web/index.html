@@ -23,6 +23,13 @@
       <span id="focus-name" aria-live="polite">No frame focused</span>
     </div>
     <div class="actions">
+      <label class="wasm-choice" title="Kernel build: Default uses 64-bit WebAssembly memory; Low-Mem uses 32-bit memory and is selected automatically if the default cannot start">
+        <span>Build</span>
+        <select id="wasm-build" aria-label="WebAssembly kernel build">
+          <option value="64">Default (wasm64)</option>
+          <option value="32">Low-Mem (wasm32)</option>
+        </select>
+      </label>
       <button id="paste" type="button" title="Puts your clipboard's text into the focused RubyOS instance and pastes it there">Paste from my clipboard</button>
       <button id="fullscreen" type="button" title="Full screen for the focused instance">Full screen</button>
       <button id="wire" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="wire-popover" title="Transmit or watch a RubyOS Wire">Wire</button>

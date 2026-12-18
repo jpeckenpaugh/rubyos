@@ -73,6 +73,9 @@ body.hyvisor { height: 100vh; height: 100dvh; overflow: hidden; }
 .topbar .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .topbar button { margin-left: 0; padding: 4px 10px; font-size: 12px; background: rgba(29, 25, 41, 0.9); }
 .topbar button:hover { background: #292234; }
+.topbar .wasm-choice { display: inline-flex; align-items: center; gap: 5px; color: #a49dbb; font-size: 11px; }
+.topbar .wasm-choice select { margin: 0; padding: 3px 6px; border: 1px solid #3a3350; border-radius: 6px; background: rgba(29, 25, 41, 0.9); color: #d8d4e6; font: inherit; font-size: 11px; cursor: pointer; }
+.topbar .wasm-choice select:hover { border-color: #ff3d6e; }
 #workspace { position: relative; flex: 1 1 auto; min-height: 0; width: 100%; overflow: hidden; }
 .dashboard { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 12px; overflow: hidden; }
 .layout-row { display: flex; align-items: center; justify-content: center; gap: 12px; }

@@ -68,7 +68,9 @@ jobs:
       - name: Cache Spinel's runtime for WebAssembly
         uses: actions/cache@v4
         with:
-          path: build-wasm/rt.a
+          path: |
+            build-wasm/rt.a
+            build-wasm/rt32.a
           key: wasm-rt-${{ hashFiles('setup.sh', 'patches/**', 'wasm/build-rt.sh') }}
       - run: wasm/build.sh
       - name: Cache QEMU Wasm

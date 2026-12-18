@@ -15,13 +15,19 @@ export const VIEWPORTS = {
 const TIMER_MS = 10; // a hundred times a second, as kernel.c delivers SIGALRM on the PC
 
 export function supported() {
-  if (typeof WebAssembly.Suspending !== 'function' || !self.crossOriginIsolated) return false;
-  try {
-    new WebAssembly.Memory({ initial: 1n, maximum: 1n, address: 'i64' });
-    return true;
-  } catch {
-    return false;
-  }
+  return typeof WebAssembly.Suspending === 'function' && Boolean(self.crossOriginIsolated);
+}
+
+export function requestedWasm() {
+  const value = new URLSearchParams(location.search).get('wasm');
+  return value === '32' ? '32' : '64';
+}
+
+function workerUrl(wasm) {
+  const params = new URLSearchParams(location.search);
+  params.set('v', '0.3.1b');
+  params.set('wasm', wasm);
+  return `kernel-worker.js?${params.toString()}`;
 }
 
 // options:
@@ -36,6 +42,7 @@ export function createInstance(view, options) {
   const canvas = options.canvas;
 
   let worker = null;
+  let workerToken = 0;
   let memory = null; // the kernel's WebAssembly.Memory
   let screenAddress = 0;
   let wake = 0;
@@ -123,17 +130,21 @@ export function createInstance(view, options) {
     return null;
   }
 
-  async function start() {
-    if (!supported()) {
-      screen.showStatus('This browser lacks JSPI or 64-bit WebAssembly memory. Try a current Chrome or Firefox, '
-        + 'or the slower emulated version linked below.');
-      return;
-    }
-    screen.showStatus('Downloading the RubyOS kernel…');
-
-    worker = new Worker(`kernel-worker.js?v=0.3.1b${location.search ? `&${location.search.slice(1)}` : ''}`);
-    worker.onmessage = async ({ data }) => {
-      if (destroyed) return;
+  function launchWorker(wasm, diskImage, fallbackAvailable) {
+    if (destroyed) return;
+    const token = ++workerToken;
+    const current = new Worker(workerUrl(wasm));
+    worker = current;
+    const fallbackTo32 = (reason) => {
+      if (destroyed || token !== workerToken) return;
+      current.terminate();
+      if (worker === current) worker = null;
+      appendLog(`The 64-bit RubyOS kernel could not start (${reason}); falling back to the low-memory wasm32 build.`);
+      screen.showStatus('Starting the low-memory RubyOS kernel…');
+      launchWorker('32', diskImage, false);
+    };
+    current.onmessage = async ({ data }) => {
+      if (destroyed || token !== workerToken) return;
       if (data.log !== undefined) {
         appendLog(data.log);
       } else if (data.download) {
@@ -152,13 +163,35 @@ export function createInstance(view, options) {
         await disk.save().catch(() => {});
         if (!destroyed) location.reload();
       } else if (data.error) {
+        if (data.fallback && fallbackAvailable && !memory) {
+          fallbackTo32(data.error);
+          return;
+        }
         screen.showStatus(`The kernel stopped: ${data.error}`);
       }
     };
-    worker.onerror = (event) => {
-      if (destroyed) return;
+    current.onerror = (event) => {
+      if (destroyed || token !== workerToken) return;
+      if (fallbackAvailable && !memory) {
+        fallbackTo32(event.message || 'worker failed to load');
+        return;
+      }
       screen.showStatus(`The kernel stopped: ${event.message} (${event.filename}:${event.lineno})`);
     };
+
+    // Keep the page's disk image intact when a failed wasm64 attempt may need
+    // to hand it to the wasm32 fallback. The successful/fallback transfer
+    // detaches it only after no retry remains.
+    current.postMessage({ disk: diskImage, width, height }, diskImage && !fallbackAvailable ? [diskImage] : []);
+  }
+
+  async function start() {
+    if (!supported()) {
+      screen.showStatus('This browser lacks JSPI or cross-origin isolation. Try a current Chrome or Firefox, '
+        + 'or the slower emulated version linked below.');
+      return;
+    }
+    screen.showStatus('Downloading the RubyOS kernel…');
 
     screen.connect({
       buffer: () => memory && memory.buffer,
@@ -171,11 +204,9 @@ export function createInstance(view, options) {
     });
 
     const diskImage = await storedDisk();
-    if (destroyed) {
-      worker.terminate();
-      return;
-    }
-    worker.postMessage({ disk: diskImage, width, height }, diskImage ? [diskImage] : []);
+    if (destroyed) return;
+    const wasm = requestedWasm();
+    launchWorker(wasm, diskImage, wasm === '64');
   }
 
   start().catch((error) => {
@@ -209,6 +240,7 @@ export function createInstance(view, options) {
       screen.destroy();
       if (sound) sound.destroy();
       if (network) network.destroy();
+      workerToken += 1;
       if (worker) worker.terminate();
       await disk.finish().catch(() => {});
     },
