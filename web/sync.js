@@ -3,13 +3,101 @@
 // A host batches the (w0, w1) words passed to sendEvent at 10 fps and sends
 // them over a BroadcastChannel or WebSocket. A viewer locks its own canvas
 // input and feeds the received words back into sendEvent, paced by each
-// event's dt. With no ?sync=local|ws URL parameters this module is inert.
+// event's dt. URL parameters configure sync on load; the Wire popover can also
+// start a WebSocket host session after boot. This file also builds Wire IDs and
+// shareable host/viewer URLs.
 
 export const BATCH_INTERVAL_MS = 100;
 export const HEARTBEAT_INTERVAL_MS = 2000;
 export const CHANNEL_PREFIX = 'rubyos-sync-';
+export const WIRE_WS_URL = 'wss://wire.lodolite.studio/ws';
+export const WIRE_LIST_URL = 'https://wire.lodolite.studio/wires';
 
 const MAX_WS_OUTBOX = 256;
+const WIRE_ID_ALPHABET = 'abcdefghijklmnopqrstuvwxyz0123456789';
+const WIRE_SLUG_MAX_LENGTH = 32;
+const WIRE_ID_MAX_LENGTH = 96;
+const WIRE_URL_PARAMS = ['sync', 'ws', 'role', 'session', 'public', 'views', 'scenario'];
+
+function randomWirePrefix() {
+  let out = '';
+  try {
+    if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+      const bytes = new Uint8Array(4);
+      crypto.getRandomValues(bytes);
+      for (let i = 0; i < bytes.length; i += 1) out += WIRE_ID_ALPHABET[bytes[i] % WIRE_ID_ALPHABET.length];
+      return out;
+    }
+  } catch { /* fall through to Math.random */ }
+  for (let i = 0; i < 4; i += 1) {
+    out += WIRE_ID_ALPHABET[Math.floor(Math.random() * WIRE_ID_ALPHABET.length)];
+  }
+  return out;
+}
+
+export function sanitizeWireSlug(value, maxLength = WIRE_SLUG_MAX_LENGTH) {
+  const limit = Number.isFinite(maxLength) ? Math.max(0, Math.floor(maxLength)) : WIRE_SLUG_MAX_LENGTH;
+  const cleaned = String(value ?? '')
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return cleaned.slice(0, limit).replace(/-+$/g, '');
+}
+
+export function sanitizeWireId(value, maxLength = WIRE_ID_MAX_LENGTH) {
+  return sanitizeWireSlug(value, maxLength);
+}
+
+function normalizeWireViews(views) {
+  let list;
+  if (Array.isArray(views)) list = views;
+  else if (views === undefined || views === null || views === '') list = ['desktop'];
+  else list = String(views).split(',');
+  const normalized = list
+    .map((view) => sanitizeWireSlug(view, WIRE_SLUG_MAX_LENGTH))
+    .filter(Boolean);
+  return normalized.length ? normalized.join('-') : 'desktop';
+}
+
+// Wire IDs look like 1a2b-tablet, or 1a2b-my-slug-tablet when a custom
+// slug is supplied. The slug is sanitized to [a-z0-9-] and capped at 32 chars.
+export function generateWireId(views = 'desktop', customSlug = '') {
+  if (views && typeof views === 'object' && !Array.isArray(views)) {
+    const options = views;
+    customSlug = options.slug ?? options.customSlug ?? options.custom ?? '';
+    views = options.views ?? options.view ?? 'desktop';
+  } else if (customSlug && typeof customSlug === 'object') {
+    customSlug = customSlug.slug ?? customSlug.customSlug ?? customSlug.custom ?? '';
+  }
+  const prefix = randomWirePrefix();
+  const viewPart = normalizeWireViews(views);
+  const slug = sanitizeWireSlug(customSlug);
+  return slug ? `${prefix}-${slug}-${viewPart}` : `${prefix}-${viewPart}`;
+}
+
+export function buildWireUrl({
+  role = 'viewer',
+  session = '',
+  views = '',
+  scenario = '',
+  isPublic = false,
+  ws = WIRE_WS_URL,
+  base = (typeof location !== 'undefined' ? location.href : 'https://rubyos.lodolite.studio/'),
+} = {}) {
+  const url = new URL(base);
+  url.hash = '';
+  for (const key of WIRE_URL_PARAMS) url.searchParams.delete(key);
+  url.searchParams.set('sync', 'ws');
+  url.searchParams.set('ws', ws || WIRE_WS_URL);
+  url.searchParams.set('role', role);
+  if (session) url.searchParams.set('session', session);
+  const viewsValue = Array.isArray(views) ? views.join(',') : String(views ?? '');
+  if (viewsValue) url.searchParams.set('views', viewsValue);
+  if (scenario) url.searchParams.set('scenario', scenario);
+  if (role === 'host' && isPublic) url.searchParams.set('public', '1');
+  return url.href;
+}
 
 export function parseSyncConfig(search = (typeof location !== 'undefined' ? location.search : '')) {
   let params;
@@ -26,14 +114,24 @@ export function parseSyncConfig(search = (typeof location !== 'undefined' ? loca
   const session = rawSession && rawSession.trim() ? rawSession.trim() : 'default';
   const ws = params.get('ws');
   if (mode === 'ws' && !ws) return null;
-  return { mode, role, session, ws: ws || null };
+  const config = { mode, role, session, ws: ws || null };
+  const isPublic = params.get('public');
+  if (isPublic === '1' || isPublic === 'true') config.public = true;
+  const views = params.get('views');
+  if (views && views.trim()) config.views = views.trim();
+  const scenario = params.get('scenario');
+  if (scenario && scenario.trim()) config.scenario = scenario.trim();
+  return config;
 }
 
-export function resolveWebSocketUrl(wsUrl, { role, session }) {
+export function resolveWebSocketUrl(wsUrl, { role, session, public: isPublic, views, scenario } = {}) {
   const base = typeof location !== 'undefined' ? location.href : 'http://localhost/';
   const url = new URL(wsUrl, base);
   if (session && !url.searchParams.has('session')) url.searchParams.set('session', session);
   if (role && !url.searchParams.has('role')) url.searchParams.set('role', role);
+  if (isPublic && !url.searchParams.has('public')) url.searchParams.set('public', '1');
+  if (views && !url.searchParams.has('views')) url.searchParams.set('views', views);
+  if (scenario && !url.searchParams.has('scenario')) url.searchParams.set('scenario', scenario);
   return url.href;
 }
 
@@ -328,15 +426,78 @@ export function createSync(config) {
   return controller;
 }
 
-let pageSync;
+let pageSync = null;
+let pageSyncReady = false;
+const screenEntries = new Set();
+
+function detachEntries() {
+  for (const entry of screenEntries) {
+    try { entry.detach?.(); } catch { /* fail open */ }
+    entry.detach = null;
+  }
+}
 
 // One sync connection per page, shared by all screen instances. This keeps a
 // multi-view host to a single relay connection and one monotonic batch seq.
 export function attachScreenSync(screenOptions = {}) {
-  if (pageSync === undefined) {
+  if (!pageSyncReady) {
+    pageSyncReady = true;
     const config = parseSyncConfig(screenOptions.search);
     pageSync = config ? createSync(config) : null;
   }
+  const entry = { options: screenOptions, detach: null };
+  screenEntries.add(entry);
+  if (pageSync) {
+    try { entry.detach = pageSync.attachScreen(screenOptions); } catch { /* fail open */ }
+  }
+  return function detachScreenSync() {
+    try { entry.detach?.(); } catch { /* fail open */ }
+    entry.detach = null;
+    screenEntries.delete(entry);
+  };
+}
+
+// Start (or replace) the page's shared sync session after boot. Existing
+// screens are attached to the new host/viewer connection immediately.
+export function startPageSync(config) {
+  if (!config) return null;
+  detachEntries();
+  if (pageSync) {
+    try { pageSync.dispose(); } catch { /* fail open */ }
+  }
+  pageSyncReady = true;
+  pageSync = createSync(config);
   if (!pageSync) return null;
-  return pageSync.attachScreen(screenOptions);
+  for (const entry of screenEntries) {
+    try { entry.detach = pageSync.attachScreen(entry.options); } catch { /* fail open */ }
+  }
+  return pageSync;
+}
+
+export function startHostSync({
+  session,
+  isPublic = false,
+  views = null,
+  scenario = null,
+  ws = WIRE_WS_URL,
+} = {}) {
+  const trimmedSession = String(session ?? '').trim() || 'default';
+  const config = {
+    mode: 'ws',
+    role: 'host',
+    session: trimmedSession,
+    ws: ws || WIRE_WS_URL,
+  };
+  if (isPublic) config.public = true;
+  const viewsValue = Array.isArray(views)
+    ? views.filter(Boolean).join(',')
+    : String(views ?? '').trim();
+  if (viewsValue) config.views = viewsValue;
+  const scenarioValue = scenario === null || scenario === undefined ? '' : String(scenario).trim();
+  if (scenarioValue) config.scenario = scenarioValue;
+  return startPageSync(config);
+}
+
+export function getPageSyncConfig() {
+  return pageSync ? { ...pageSync.config } : null;
 }

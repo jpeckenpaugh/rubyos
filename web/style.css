@@ -23,6 +23,46 @@ details { margin-top: 16px; }
 .sync-status[hidden] { display: none; }
 canvas.sync-locked { cursor: default; }
 
+/* --- Wire popover (sync.js / native.js) --- */
+.wire-popover { position: fixed; top: 52px; right: 12px; z-index: 30; width: min(360px, calc(100vw - 24px)); max-height: calc(100vh - 68px); overflow: auto; padding: 14px; border: 1px solid #3a3350; border-radius: 12px; background: linear-gradient(180deg, rgba(35, 29, 51, 0.98), rgba(23, 19, 34, 0.98)); box-shadow: 0 18px 48px rgba(0, 0, 0, 0.48); }
+.wire-popover[hidden] { display: none; }
+.wire-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+.wire-header h2 { margin: 0; font-size: 16px; color: #ece8f6; }
+.wire-close { margin-left: 0; width: 26px; height: 26px; padding: 0; line-height: 1; border-radius: 999px; font-size: 16px; }
+.wire-tabs { display: flex; gap: 6px; margin-bottom: 12px; padding: 3px; border: 1px solid #2f2845; border-radius: 9px; background: rgba(13, 11, 20, 0.45); }
+.wire-tabs button { flex: 1 1 0; margin-left: 0; padding: 5px 8px; border-color: transparent; background: transparent; color: #a49dbb; font-size: 12px; }
+.wire-tabs button[aria-selected="true"] { border-color: #3a3350; background: #1d1929; color: #ece8f6; }
+.wire-tabs button:hover { border-color: #ff3d6e; }
+.wire-panel[hidden], .wire-host-active[hidden] { display: none; }
+.wire-label { display: block; margin: 0 0 4px; font-size: 12px; color: #b3acc7; }
+.wire-input { box-sizing: border-box; width: 100%; padding: 6px 8px; border: 1px solid #3a3350; border-radius: 7px; background: #16131f; color: #ece8f6; font: 13px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.wire-input:focus { outline: 2px solid #ff3d6e; outline-offset: 1px; }
+.wire-input:disabled { opacity: 0.75; cursor: default; }
+.wire-hint { margin: 4px 0 10px; color: #8d86a5; font-size: 11px; line-height: 1.35; }
+.wire-check { display: flex; align-items: center; gap: 6px; margin: 0 0 12px; color: #d8d4e6; font-size: 12px; cursor: pointer; }
+.wire-check input { margin: 0; accent-color: #ff3d6e; }
+.wire-action { width: 100%; margin-left: 0; padding: 7px 12px; font-size: 13px; border-radius: 8px; }
+.wire-action:disabled { opacity: 0.65; cursor: default; }
+.wire-host-active { margin-top: 12px; padding-top: 12px; border-top: 1px solid #2a2438; }
+.wire-copy-row { display: flex; gap: 6px; align-items: stretch; }
+.wire-copy-row .wire-input { flex: 1 1 auto; min-width: 0; }
+.wire-copy-row button { flex: 0 0 auto; margin-left: 0; }
+.wire-status { min-height: 16px; margin: 8px 0 0; color: #a49dbb; font-size: 11px; }
+.wire-status:empty { margin-top: 0; }
+.wire-browse-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.wire-browse-head .wire-hint { margin: 0; }
+.wire-browse-head button { margin-left: 0; flex: 0 0 auto; }
+.wire-list-root { margin-top: 8px; max-height: 340px; overflow: auto; }
+.wire-group + .wire-group { margin-top: 12px; }
+.wire-group h3 { margin: 0 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: #ff8da7; }
+.wire-group p { margin: 0; color: #8d86a5; font-size: 12px; }
+.wire-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.wire-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px; border: 1px solid #2f2845; border-radius: 8px; background: rgba(13, 11, 20, 0.35); }
+.wire-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.wire-id { color: #ece8f6; font: 12px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wire-meta { color: #8d86a5; font-size: 10.5px; overflow-wrap: anywhere; }
+.wire-watch { margin-left: 0; flex: 0 0 auto; padding: 4px 10px; font-size: 12px; }
+
 /* --- Hypervisor shell (index.html) --- */
 body.hyvisor { height: 100vh; height: 100dvh; overflow: hidden; }
 .app-shell { display: flex; flex-direction: column; width: 100%; max-width: none; height: 100vh; height: 100dvh; margin: 0; padding: 0; overflow: hidden; }

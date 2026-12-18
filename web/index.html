@@ -25,6 +25,7 @@
     <div class="actions">
       <button id="paste" type="button" title="Puts your clipboard's text into the focused RubyOS instance and pastes it there">Paste from my clipboard</button>
       <button id="fullscreen" type="button" title="Full screen for the focused instance">Full screen</button>
+      <button id="wire" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="wire-popover" title="Transmit or watch a RubyOS Wire">Wire</button>
       <button id="info" type="button" title="About RubyOS and how it works in the browser">About</button>
       <button id="experiences" type="button" title="Choose a different RubyOS experience">Experiences</button>
     </div>
@@ -33,6 +34,40 @@
     <div id="dashboard" class="dashboard" aria-live="polite"></div>
   </div>
 </main>
+
+<div id="wire-popover" class="wire-popover" role="dialog" aria-labelledby="wire-title" hidden>
+  <header class="wire-header">
+    <h2 id="wire-title">Wire</h2>
+    <button id="wire-close" type="button" class="wire-close" aria-label="Close Wire">×</button>
+  </header>
+  <div class="wire-tabs" role="tablist" aria-label="Wire">
+    <button id="wire-tab-host" type="button" role="tab" aria-selected="true" aria-controls="wire-host-panel">Transmit (Host)</button>
+    <button id="wire-tab-browse" type="button" role="tab" aria-selected="false" aria-controls="wire-browse-panel" tabindex="-1">Browse Wires (Viewer)</button>
+  </div>
+  <section id="wire-host-panel" class="wire-panel" role="tabpanel" aria-labelledby="wire-tab-host">
+    <label class="wire-label" for="wire-id">Wire ID</label>
+    <input id="wire-id" class="wire-input" type="text" autocomplete="off" spellcheck="false" maxlength="96" placeholder="e.g. 1a2b-tablet">
+    <p class="wire-hint">Auto-generated as 4 characters plus the view, e.g. <code>1a2b-tablet</code>. You can edit it before transmitting.</p>
+    <label class="wire-check"><input id="wire-public" type="checkbox"> Public — list this Wire in Browse Wires</label>
+    <button id="wire-transmit" class="primary wire-action" type="button">Start Transmitting</button>
+    <div id="wire-host-active" class="wire-host-active" hidden>
+      <label class="wire-label" for="wire-viewer-url">Viewer URL</label>
+      <div class="wire-copy-row">
+        <input id="wire-viewer-url" class="wire-input" type="text" readonly>
+        <button id="wire-copy" type="button">Copy</button>
+      </div>
+    </div>
+    <p id="wire-host-status" class="wire-status" role="status" aria-live="polite"></p>
+  </section>
+  <section id="wire-browse-panel" class="wire-panel" role="tabpanel" aria-labelledby="wire-tab-browse" hidden>
+    <div class="wire-browse-head">
+      <p class="wire-hint">Public live and recorded Wires from wire.lodolite.studio.</p>
+      <button id="wire-refresh" type="button">Refresh</button>
+    </div>
+    <p id="wire-browse-status" class="wire-status" role="status" aria-live="polite"></p>
+    <div id="wire-list" class="wire-list-root"></div>
+  </section>
+</div>
 
 <div id="about" class="overlay" role="dialog" aria-modal="true" aria-labelledby="about-title">
   <div class="overlay-card about-card">

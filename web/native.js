@@ -4,6 +4,15 @@
 // input/screen connection (see instance.js).
 import { createInstance, VIEWPORTS } from './instance.js?v=0.3.1b';
 import { createScenarioDriver, scenarioCanDrive } from './driver.js?v=0.3.1b';
+import {
+  WIRE_LIST_URL,
+  buildWireUrl,
+  generateWireId,
+  getPageSyncConfig,
+  parseSyncConfig,
+  sanitizeWireId,
+  startHostSync,
+} from './sync.js?v=0.3.1b';
 
 const ORDER = ['desktop', 'tablet', 'mobile'];
 const ROW_ORDER = ['mobile', 'desktop', 'tablet'];
@@ -49,6 +58,23 @@ const chooser = document.getElementById('chooser');
 const globalLog = document.getElementById('log');
 const instanceLogs = document.getElementById('instance-logs');
 const focusName = document.getElementById('focus-name');
+const wireButton = document.getElementById('wire');
+const wirePopover = document.getElementById('wire-popover');
+const wireClose = document.getElementById('wire-close');
+const wireTabHost = document.getElementById('wire-tab-host');
+const wireTabBrowse = document.getElementById('wire-tab-browse');
+const wireHostPanel = document.getElementById('wire-host-panel');
+const wireBrowsePanel = document.getElementById('wire-browse-panel');
+const wireIdInput = document.getElementById('wire-id');
+const wirePublicInput = document.getElementById('wire-public');
+const wireTransmit = document.getElementById('wire-transmit');
+const wireHostActive = document.getElementById('wire-host-active');
+const wireViewerUrl = document.getElementById('wire-viewer-url');
+const wireCopy = document.getElementById('wire-copy');
+const wireHostStatus = document.getElementById('wire-host-status');
+const wireRefresh = document.getElementById('wire-refresh');
+const wireBrowseStatus = document.getElementById('wire-browse-status');
+const wireListEl = document.getElementById('wire-list');
 
 const frames = new Map();
 let active = [];
@@ -858,6 +884,324 @@ async function bootSelection(views, { updateUrl = false, scenario = null, drive 
     });
   }
 }
+
+// --- Wire popover: transmit as host or browse public wires ---
+
+let wireHostState = null;
+let wireCurrentTab = 'host';
+let wireDefaultViewsKey = '';
+let wireFetchSeq = 0;
+
+function currentWireViews() {
+  if (currentViews.length) return [...currentViews];
+  const views = new URLSearchParams(location.search).get('views');
+  if (views) {
+    const selection = canonicalize(views.split(','));
+    if (selection.length) return selection;
+  }
+  return ['desktop'];
+}
+
+function ensureDefaultWireId(force = false) {
+  if (!wireIdInput || wireHostState) return;
+  const views = currentWireViews();
+  const key = views.join(',');
+  if (force || !wireIdInput.value.trim()
+      || (wireIdInput.dataset.auto === 'true' && wireDefaultViewsKey !== key)) {
+    wireIdInput.value = generateWireId(views);
+    wireIdInput.dataset.auto = 'true';
+    wireDefaultViewsKey = key;
+  } else if (!wireDefaultViewsKey) {
+    wireDefaultViewsKey = key;
+  }
+}
+
+function resolveWireId() {
+  const raw = wireIdInput?.value ?? '';
+  const id = sanitizeWireId(raw) || generateWireId(currentWireViews());
+  if (wireIdInput) wireIdInput.value = id;
+  return id;
+}
+
+function showWireHostActive({ id, views = '', scenario = null, isPublic = false }) {
+  const viewsValue = Array.isArray(views) ? views.join(',') : String(views ?? '');
+  const viewerUrl = buildWireUrl({
+    role: 'viewer',
+    session: id,
+    views: viewsValue,
+    scenario,
+  });
+  wireHostState = {
+    id,
+    views: viewsValue,
+    scenario,
+    isPublic: Boolean(isPublic),
+    viewerUrl,
+  };
+  if (wireIdInput) {
+    wireIdInput.value = id;
+    wireIdInput.disabled = true;
+    wireIdInput.dataset.auto = 'false';
+  }
+  if (wirePublicInput) {
+    wirePublicInput.checked = Boolean(isPublic);
+    wirePublicInput.disabled = true;
+  }
+  if (wireTransmit) {
+    wireTransmit.disabled = true;
+    wireTransmit.textContent = 'Transmitting';
+  }
+  if (wireHostActive) wireHostActive.hidden = false;
+  if (wireViewerUrl) wireViewerUrl.value = viewerUrl;
+  if (wireCopy) wireCopy.disabled = false;
+  if (wireHostStatus) {
+    wireHostStatus.textContent = isPublic
+      ? 'Live. This Wire is listed in Browse Wires.'
+      : 'Private. Share the Viewer URL with people you want to watch.';
+  }
+}
+
+function refreshWireHostFromPage() {
+  if (wireHostState) return true;
+  const config = getPageSyncConfig() || parseSyncConfig(location.search);
+  if (!config || config.mode !== 'ws' || config.role !== 'host') return false;
+  showWireHostActive({
+    id: config.session,
+    views: config.views || currentWireViews().join(','),
+    scenario: config.scenario || activeScenarioId || null,
+    isPublic: Boolean(config.public),
+  });
+  return true;
+}
+
+async function startWireTransmit() {
+  if (wireHostState) return;
+  const id = resolveWireId();
+  const views = currentWireViews();
+  const scenario = activeScenarioId || null;
+  const isPublic = Boolean(wirePublicInput?.checked);
+  if (!active.length) {
+    await bootSelection(views, { updateUrl: false, scenario });
+  }
+  const viewsValue = currentWireViews().join(',');
+  const hostUrl = buildWireUrl({
+    role: 'host',
+    session: id,
+    views: viewsValue,
+    scenario,
+    isPublic,
+  });
+  const controller = startHostSync({
+    session: id,
+    isPublic,
+    views: viewsValue,
+    scenario,
+  });
+  if (!controller) {
+    if (wireHostStatus) wireHostStatus.textContent = 'Could not start transmitting in this browser.';
+    return;
+  }
+  try { history.replaceState(null, '', hostUrl); } catch { /* fail open */ }
+  showWireHostActive({ id, views: viewsValue, scenario, isPublic });
+}
+
+async function copyWireViewerUrl() {
+  const value = wireViewerUrl?.value || wireHostState?.viewerUrl || '';
+  if (!value) return;
+  let copied = false;
+  try {
+    await navigator.clipboard.writeText(value);
+    copied = true;
+  } catch { /* fall through to execCommand */ }
+  if (!copied) {
+    try {
+      wireViewerUrl?.focus();
+      wireViewerUrl?.select();
+      copied = document.execCommand('copy');
+    } catch { /* report failure below */ }
+  }
+  if (wireHostStatus) {
+    wireHostStatus.textContent = copied
+      ? 'Viewer URL copied to clipboard.'
+      : 'Copy failed — select the Viewer URL and copy it.';
+  }
+  if (copied && wireCopy) {
+    wireCopy.textContent = 'Copied';
+    setTimeout(() => { if (wireCopy.textContent === 'Copied') wireCopy.textContent = 'Copy'; }, 1500);
+  }
+}
+
+function normalizeWireList(payload) {
+  const raw = Array.isArray(payload)
+    ? payload
+    : (Array.isArray(payload?.wires) ? payload.wires : []);
+  const wires = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const id = String(item.id ?? '').trim();
+    if (!id) continue;
+    const views = Array.isArray(item.views) ? item.views.join(',') : String(item.views ?? '');
+    const scenario = item.scenario === null || item.scenario === undefined ? '' : String(item.scenario);
+    const viewerRaw = Number(item.viewer_count);
+    const viewerCount = Number.isFinite(viewerRaw) ? Math.max(0, Math.floor(viewerRaw)) : 0;
+    const status = String(item.status ?? '').toLowerCase() === 'live' ? 'live' : 'recorded';
+    wires.push({ id, views, scenario, status, viewerCount });
+  }
+  return wires;
+}
+
+function renderWireGroup(title, wires) {
+  const section = document.createElement('section');
+  section.className = 'wire-group';
+  const heading = document.createElement('h3');
+  heading.textContent = `${title} (${wires.length})`;
+  section.append(heading);
+  if (!wires.length) {
+    const empty = document.createElement('p');
+    empty.textContent = title === 'Live' ? 'No live public wires right now.' : 'No recorded public wires yet.';
+    section.append(empty);
+    return section;
+  }
+  const list = document.createElement('ul');
+  list.className = 'wire-list';
+  for (const wire of wires) {
+    const item = document.createElement('li');
+    item.className = 'wire-item';
+    const info = document.createElement('div');
+    info.className = 'wire-info';
+    const idEl = document.createElement('strong');
+    idEl.className = 'wire-id';
+    idEl.textContent = wire.id;
+    const meta = document.createElement('span');
+    meta.className = 'wire-meta';
+    meta.textContent = `views: ${wire.views || 'desktop'} · scenario: ${wire.scenario || 'none'} · ${wire.viewerCount} watching`;
+    info.append(idEl, meta);
+    const watch = document.createElement('button');
+    watch.type = 'button';
+    watch.className = 'wire-watch';
+    watch.textContent = 'Watch';
+    watch.addEventListener('click', () => {
+      location.href = buildWireUrl({
+        role: 'viewer',
+        session: wire.id,
+        views: wire.views,
+        scenario: wire.scenario,
+      });
+    });
+    item.append(info, watch);
+    list.append(item);
+  }
+  section.append(list);
+  return section;
+}
+
+function renderWireList(wires) {
+  if (!wireListEl) return;
+  const live = wires.filter((wire) => wire.status === 'live');
+  const recorded = wires.filter((wire) => wire.status !== 'live');
+  wireListEl.replaceChildren(
+    renderWireGroup('Live', live),
+    renderWireGroup('Recorded', recorded),
+  );
+}
+
+async function loadWires() {
+  const token = ++wireFetchSeq;
+  if (wireRefresh) wireRefresh.disabled = true;
+  if (wireBrowseStatus) wireBrowseStatus.textContent = 'Loading wires…';
+  if (wireListEl) wireListEl.replaceChildren();
+  try {
+    const response = await fetch(WIRE_LIST_URL, {
+      cache: 'no-store',
+      headers: { Accept: 'application/json' },
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const payload = await response.json();
+    if (token !== wireFetchSeq) return;
+    const wires = normalizeWireList(payload);
+    renderWireList(wires);
+    if (wireBrowseStatus) wireBrowseStatus.textContent = wires.length ? '' : 'No public wires yet.';
+  } catch (error) {
+    if (token !== wireFetchSeq) return;
+    if (wireBrowseStatus) {
+      wireBrowseStatus.textContent = `Could not load wires: ${error?.message ?? error}`;
+    }
+  } finally {
+    if (token === wireFetchSeq && wireRefresh) wireRefresh.disabled = false;
+  }
+}
+
+function setWireTab(tab) {
+  wireCurrentTab = tab === 'browse' ? 'browse' : 'host';
+  const hostSelected = wireCurrentTab === 'host';
+  if (wireTabHost) {
+    wireTabHost.setAttribute('aria-selected', String(hostSelected));
+    wireTabHost.tabIndex = hostSelected ? 0 : -1;
+  }
+  if (wireTabBrowse) {
+    wireTabBrowse.setAttribute('aria-selected', String(!hostSelected));
+    wireTabBrowse.tabIndex = hostSelected ? -1 : 0;
+  }
+  if (wireHostPanel) wireHostPanel.hidden = !hostSelected;
+  if (wireBrowsePanel) wireBrowsePanel.hidden = hostSelected;
+  if (hostSelected) {
+    ensureDefaultWireId();
+    refreshWireHostFromPage();
+  } else {
+    loadWires();
+  }
+}
+
+function openWirePopover() {
+  if (!wirePopover) return;
+  wirePopover.hidden = false;
+  wireButton?.setAttribute('aria-expanded', 'true');
+  setWireTab(wireCurrentTab);
+}
+
+function closeWirePopover() {
+  if (!wirePopover) return;
+  wirePopover.hidden = true;
+  wireButton?.setAttribute('aria-expanded', 'false');
+}
+
+wireButton?.addEventListener('click', () => {
+  if (wirePopover && !wirePopover.hidden) closeWirePopover();
+  else openWirePopover();
+});
+wireClose?.addEventListener('click', closeWirePopover);
+wireTabHost?.addEventListener('click', () => setWireTab('host'));
+wireTabBrowse?.addEventListener('click', () => setWireTab('browse'));
+wireRefresh?.addEventListener('click', () => loadWires());
+wireCopy?.addEventListener('click', () => { copyWireViewerUrl(); });
+wireIdInput?.addEventListener('input', () => {
+  wireIdInput.dataset.auto = 'false';
+});
+wireIdInput?.addEventListener('change', () => {
+  const sanitized = sanitizeWireId(wireIdInput.value);
+  if (sanitized) wireIdInput.value = sanitized;
+});
+wireTransmit?.addEventListener('click', async () => {
+  if (!wireTransmit || wireTransmit.disabled) return;
+  wireTransmit.disabled = true;
+  try {
+    await startWireTransmit();
+  } catch (error) {
+    if (wireHostStatus) {
+      wireHostStatus.textContent = `Could not start transmitting: ${error?.message ?? error}`;
+    }
+  } finally {
+    if (wireTransmit && !wireHostState) wireTransmit.disabled = false;
+  }
+});
+document.addEventListener('pointerdown', (event) => {
+  if (!wirePopover || wirePopover.hidden) return;
+  if (wirePopover.contains(event.target) || wireButton?.contains(event.target)) return;
+  closeWirePopover();
+});
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && wirePopover && !wirePopover.hidden) closeWirePopover();
+});
 
 // --- page controls ---
 
