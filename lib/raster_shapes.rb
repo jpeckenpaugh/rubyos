@@ -40,7 +40,7 @@ class Raster
   # (a coverage 0..255 per pixel) says so; mirrored for the other corners.
   # @rbs (Integer, Integer, Integer, Array[Integer], bool, bool, Integer) -> void
   def corner(left, top, size, mask, mirror_x, mirror_y, color)
-    alpha = color >> 24
+    alpha = (color >> 24) & 0xFF
     pixels = @px
     first_col = @clip_x0 > left ? @clip_x0 - left : 0
     last_col = @clip_x1 - left < size ? @clip_x1 - left : size
@@ -151,7 +151,7 @@ class Raster
     edge0 = Raster.edge(x0, y0, x1, y1, center_x, center_y)
     edge1 = Raster.edge(x1, y1, x2, y2, center_x, center_y)
     edge2 = Raster.edge(x2, y2, x0, y0, center_x, center_y)
-    alpha = color >> 24
+    alpha = (color >> 24) & 0xFF
     pixels = @px
     i = (row * @w) + first_col
     stop = (row * @w) + last_col

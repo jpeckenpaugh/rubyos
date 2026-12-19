@@ -20,7 +20,8 @@ export function supported() {
 
 export function requestedWasm() {
   const value = new URLSearchParams(location.search).get('wasm');
-  return value === '32' ? '32' : '64';
+  if (value === '64-2g') return '64';
+  return ['64', '64-1g', '64-512', '32'].includes(value) ? value : '64';
 }
 
 function workerUrl(wasm) {
@@ -213,7 +214,7 @@ export function createInstance(view, options) {
     const diskImage = await storedDisk();
     if (destroyed) return;
     const wasm = requestedWasm();
-    launchWorker(wasm, diskImage, wasm === '64');
+    launchWorker(wasm, diskImage, wasm !== '32');
   }
 
   start().catch((error) => {

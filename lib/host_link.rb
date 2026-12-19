@@ -63,7 +63,7 @@ class HostLink
   end
 
   def deliver(head, data, keyboard, mouse)
-    case head >> 24
+    case (head >> 24) & 0xFF
     when KEY then keyboard.feed(head & 0xFF)
     when MOUSE
       mouse.move_to(data >> 16, data & 0xFFFF, (head >> 16) & 7, ((head >> 8) & 0xFF) - 128, head & 0xFF)

@@ -43,7 +43,7 @@ class Raster
     i = 0
     while i < count
       color = source_pixels[source + i]
-      coverage = per_pixel ? (color >> 24) * alpha / 255 : alpha
+      coverage = per_pixel ? ((color >> 24) & 0xFF) * alpha / 255 : alpha
       pixels[dest + i] = Gfx.over(pixels[dest + i], color, coverage)
       i += 1
     end

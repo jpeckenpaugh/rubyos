@@ -1,7 +1,8 @@
 #!/bin/sh
 # Builds the WebAssembly port: build-wasm/site/ with rubyos.js and rubyos.wasm
-# (the default wasm64 build) and rubyos32.js and rubyos32.wasm (the low-memory
-# wasm32 build, at most 512 MB).
+# (the default wasm64 build, 2 GB max), rubyos64-1g.js/.wasm and
+# rubyos64-512.js/.wasm (wasm64 builds with smaller memory limits) and
+# rubyos32.js and rubyos32.wasm (the low-memory wasm32 build, at most 512 MB).
 # Needs emcc (Emscripten 4) on PATH or in EMCC, Ruby, and setup.sh run once.
 # The same Ruby as build.sh compiles, with wasm/web.c in place of kernel.c.
 set -e
@@ -17,15 +18,32 @@ mkdir -p "$B/site"
 [ -f "$B/rt32.a" ] || EMCC="$EMCC" SPINEL="$SP" wasm/build-rt.sh 32
 
 # Sets the per-target flags, object directory, runtime archive, output name, and
-# link-time memory limits for 64 (default) or 32 (low-memory wasm32).
+# link-time memory limits for 64 (default/64-2g) and 64 variants, or 32 (wasm32).
 target_vars() {
   case "$1" in
-    64)
+    64|64-2g)
       MEMFLAGS="-sMEMORY64=1"
       OBJ=$B/obj64
       RT=$B/rt.a
       JS=rubyos.js
       MEMORY_FLAGS="-sSTACK_SIZE=8MB -sINITIAL_MEMORY=256MB -sALLOW_MEMORY_GROWTH -sMAXIMUM_MEMORY=2GB"
+      OVERFLOW_FLAG="-DSP_INT_OVERFLOW_MODE_RAISE"
+      ;;
+    64-1g)
+      MEMFLAGS="-sMEMORY64=1"
+      OBJ=$B/obj64
+      RT=$B/rt.a
+      JS=rubyos64-1g.js
+      MEMORY_FLAGS="-sSTACK_SIZE=8MB -sINITIAL_MEMORY=256MB -sALLOW_MEMORY_GROWTH -sMAXIMUM_MEMORY=1GB"
+      OVERFLOW_FLAG="-DSP_INT_OVERFLOW_MODE_RAISE"
+      ;;
+    64-512)
+      MEMFLAGS="-sMEMORY64=1"
+      OBJ=$B/obj64
+      RT=$B/rt.a
+      JS=rubyos64-512.js
+      MEMORY_FLAGS="-sSTACK_SIZE=8MB -sINITIAL_MEMORY=128MB -sALLOW_MEMORY_GROWTH -sMAXIMUM_MEMORY=512MB"
+      OVERFLOW_FLAG="-DSP_INT_OVERFLOW_MODE_RAISE"
       ;;
     32)
       MEMFLAGS=""
@@ -33,9 +51,10 @@ target_vars() {
       RT=$B/rt32.a
       JS=rubyos32.js
       MEMORY_FLAGS="-sSTACK_SIZE=8MB -sINITIAL_MEMORY=128MB -sALLOW_MEMORY_GROWTH -sMAXIMUM_MEMORY=512MB"
+      OVERFLOW_FLAG="-DSP_INT_OVERFLOW_MODE_WRAP"
       ;;
     *)
-      echo "unknown WebAssembly target: $1 (expected 64 or 32)" >&2
+      echo "unknown WebAssembly target: $1 (expected 64, 64-2g, 64-1g, 64-512 or 32)" >&2
       exit 1
       ;;
   esac
@@ -58,7 +77,7 @@ grep -q sp_ext_send_kw "$SP/src/codegen.c" && KW=-DFX_EXT_KW
 
 compile_kernel() {
   target_vars "$1"
-  eval $EMCC $OPT -std=gnu11 -DSP_ONE_STRING -DSP_INT_OVERFLOW_MODE_RAISE -DFX_FFI=0 "'-D_IOC_SIZE(n)=(((n)>>16)&0x3fff)'" $HOOK $KW \
+  eval $EMCC $OPT -std=gnu11 -DSP_ONE_STRING $OVERFLOW_FLAG -DFX_FFI=0 "'-D_IOC_SIZE(n)=(((n)>>16)&0x3fff)'" $HOOK $KW \
     -DFX_EMBED "'-DFX_PACKAGES_DIR=\"/@fluxpinel/packages\"'" "'-DFX_BUILTINS_DIR=\"/@fluxpinel/builtins\"'" \
     "'-DFX_LIB_DIR=\"/@fluxpinel/lib\"'" "'-DFX_VERSION=\"$(cat "$FX/VERSION")\"'" "'-DFX_SPINEL_REV=\"rubyos\"'" \
     "$(ruby "$FX/tools/engine_flags.rb" "$SP")" \
@@ -69,7 +88,7 @@ compile_kernel() {
     "$(cat "$FX/build/off.flags")" -c "$FX/src/main.c" -o "$OBJ/ruby.o"
 }
 
-compile_and_link() {
+compile_objects() {
   target_vars "$1"
   $EMCC $OPT -c wasm/web.c -o "$OBJ/web.o"
   $EMCC $OPT -c wasm/sound.c -o "$OBJ/sound.o"
@@ -78,6 +97,10 @@ compile_and_link() {
   $EMCC $OPT -c wasm/fiber_jspi.c -o "$OBJ/fiber_jspi.o"
   $EMCC $OPT -c "$B/xray_data.c" -o "$OBJ/xray.o"
   $EMCC $OPT -c "$B/graph_map.c" -o "$OBJ/graph_map.o"
+}
+
+link_target() {
+  target_vars "$1"
   # JSPI: a Fiber is a stack the engine suspends (wasm/fiber_jspi.c). The module runs in a worker.
   $EMCC -O2 $EMFLAGS "$OBJ/ruby.o" "$OBJ/web.o" "$OBJ/sound.o" "$OBJ/disk.o" "$OBJ/net.o" "$OBJ/fiber_jspi.o" "$OBJ/xray.o" "$OBJ/graph_map.o" "$RT" -lm \
     -sJSPI -sJSPI_EXPORTS=rubyos_context_enter,rubyos_guarded_enter \
@@ -96,9 +119,13 @@ ruby tools/xray_wasm_sizes.rb "$B/obj64/ruby.o" > "$B/xray_sizes.txt"
 ruby tools/xray.rb WebAssembly "$B/kernel_rb.c" "$B/xray_symbols.json" "$B/xray.rbs" "$B/xray_sizes.txt" "$B/xray_data.c"
 # X-ray's 2D map: the graph index projected to nodes, edges and a layout
 ruby tools/graph_map.rb "${GRAPH_BIN:-graphify-out/graph.bin}" "$B/graph_map.c"
-compile_and_link 64
+compile_objects 64
+link_target 64
+link_target 64-1g
+link_target 64-512
 compile_kernel 32
-compile_and_link 32
+compile_objects 32
+link_target 32
 # enough of web/ to try it: python3 -m http.server will not do, the page needs the headers of web/serve.py
 cp web/index.html web/native.js web/desktop.js web/instance.js web/driver.js web/kernel-worker.js web/sound.js web/disk.js web/net.js web/style.css web/coi-serviceworker.js "$B/site/"
 mkdir -p "$B/site/scenarios"

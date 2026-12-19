@@ -33,7 +33,7 @@ class Raster
     last_col = @clip_x1 - left < width ? @clip_x1 - left : width
     row = @clip_y0 > top ? @clip_y0 - top : 0
     last_row = @clip_y1 - top < height ? @clip_y1 - top : height
-    alpha = color >> 24
+    alpha = (color >> 24) & 0xFF
     pixels = @px
     while row < last_row
       source = metrics[glyph + 5] + (row * width)

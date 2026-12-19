@@ -57,7 +57,7 @@ class Raster
     return unless x >= @clip_x0 && y >= @clip_y0 && x < @clip_x1 && y < @clip_y1
 
     i = (y * @w) + x
-    @px[i] = Gfx.over(@px[i], color, (color >> 24) * coverage / 255)
+    @px[i] = Gfx.over(@px[i], color, ((color >> 24) & 0xFF) * coverage / 255)
   end
 
   # @rbs (Integer) -> void
@@ -70,7 +70,7 @@ class Raster
     row = [y, @clip_y0].max
     last_row = [y + h, @clip_y1].min
     while row < last_row
-      span(row, x, x + w, color, color >> 24)
+      span(row, x, x + w, color, (color >> 24) & 0xFF)
       row += 1
     end
   end

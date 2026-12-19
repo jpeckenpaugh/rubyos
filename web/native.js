@@ -1225,7 +1225,7 @@ document.getElementById('fullscreen')?.addEventListener('click', () => {
 });
 
 function setWasmBuild(value) {
-  const build = value === '32' ? '32' : '64';
+  const build = ['64-1g', '64-512', '32'].includes(value) ? value : '64';
   if (wasmBuildSelect) wasmBuildSelect.value = build;
   const params = new URLSearchParams(location.search);
   params.set('wasm', build);

@@ -3,10 +3,20 @@
 // may do. So the page hears from here by messages, and talks back through the
 // shared memory alone.
 const workerParams = new URLSearchParams(location.search);
-const wasmBuild = workerParams.get('wasm') === '32' ? '32' : '64';
-const buildSuffix = wasmBuild === '32' ? '32' : '';
-importScripts(`rubyos${buildSuffix}.js?v=0.3.1b`);
-const wasmFile = `rubyos${buildSuffix}.wasm`;
+const requestedBuild = workerParams.get('wasm');
+const wasmBuild = ['64', '64-2g', '64-1g', '64-512', '32'].includes(requestedBuild)
+  ? requestedBuild
+  : '64';
+const BUILD_FILES = {
+  '64': 'rubyos',
+  '64-2g': 'rubyos',
+  '64-1g': 'rubyos64-1g',
+  '64-512': 'rubyos64-512',
+  '32': 'rubyos32',
+};
+const buildBase = BUILD_FILES[wasmBuild];
+importScripts(`${buildBase}.js?v=0.3.1b`);
+const wasmFile = `${buildBase}.wasm`;
 
 let kernelStarted = false;
 let reported = false;
@@ -15,7 +25,7 @@ const stopped = (error, canFallback = false) => {
   reported = true;
   postMessage({
     error: String(error),
-    fallback: Boolean(canFallback && wasmBuild === '64'),
+    fallback: Boolean(canFallback && wasmBuild !== '32'),
   });
 };
 self.onunhandledrejection = (event) => stopped(event.reason, !kernelStarted);

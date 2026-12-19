@@ -200,7 +200,7 @@ module PCI
   def self.find_class(wanted)
     256.times do |device|
       next if read(device, 0) == 0xFFFFFFFF
-      return device if (read(device, 8) >> 24) == wanted
+      return device if ((read(device, 8) >> 24) & 0xFF) == wanted
     end
     -1
   end
