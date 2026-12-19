@@ -147,6 +147,13 @@ export function createInstance(view, options) {
       if (destroyed || token !== workerToken) return;
       if (data.log !== undefined) {
         appendLog(data.log);
+        if (!memory && /\((?:RangeError|RuntimeError|TypeError|NameError|NoMethodError|ArgumentError|LoadError|SystemStackError)\)/.test(data.log)) {
+          if (fallbackAvailable) {
+            fallbackTo32(data.log);
+            return;
+          }
+          screen.showStatus(`The kernel stopped: ${data.log}`);
+        }
       } else if (data.download) {
         showDownload(data.download);
       } else if (data.screen !== undefined) {

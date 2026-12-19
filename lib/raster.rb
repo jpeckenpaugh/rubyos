@@ -152,19 +152,18 @@ class Raster
     end
   end
 
-  # count pixels from index start to video memory at address. Two pixels go
-  # in one 64-bit store: every store is a call into kernel.c, and this halves
-  # them. The screen ignores the alpha byte, which is left 0.
+  # count pixels from index start to video memory at address. Uses 32-bit
+  # stores so it works on both 64-bit and 32-bit (wasm32) targets without
+  # shifting past 32 bits. The screen ignores the alpha byte, which is left 0.
   # @rbs (Integer, Integer, Integer) -> void
   def present_run(address, start, count)
     pixels = @px
     i = start
-    last_pair = start + count - 1
-    while i < last_pair
-      HW.hw_poke64(address, ((pixels[i + 1] & 0xFFFFFF) << 32) | (pixels[i] & 0xFFFFFF))
-      i += 2
-      address += 8
+    end_index = start + count
+    while i < end_index
+      HW.hw_poke32(address, pixels[i] & 0xFFFFFF)
+      i += 1
+      address += 4
     end
-    HW.hw_poke32(address, pixels[i]) if i < start + count
   end
 end

@@ -192,7 +192,7 @@ end
 # Plays one part on one voice: counts down to the end of the note's sound
 # (the gate, a little shorter than the note) and to the next note.
 class PartPlayer
-  NEVER = 1 << 40
+  NEVER = 0x3FFFFFFF # fits in 32-bit signed Integer (wasm32) while staying hours away at 44.1 kHz
   GATE_EIGHTHS = 7 # a note sounds for 7/8 of its length, so repeated notes stay apart
 
   attr_reader :voice, :until_gate_off, :until_next_note

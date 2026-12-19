@@ -31,7 +31,9 @@ module ShareLink
 
   # One event of HostLink: a count of 0 begins an address, FINISHED ends it,
   # 1 to 6 are that many bytes of it, the first in the highest of six bytes.
-  def self.receive(count, six_bytes)
+  # Accepts either (count, six_bytes) on 64-bit hosts or (count, high, low)
+  # so 32-bit targets (wasm32) never shift past 32 bits.
+  def self.receive(count, high_or_six, low = nil)
     if count == 0
       @incoming = +''
     elsif count == FINISHED
@@ -39,7 +41,16 @@ module ShareLink
       @incoming = +''
       @pending = true
     elsif @incoming.bytesize <= ADDRESS_BYTES
-      count.times { |index| @incoming << ((six_bytes >> (40 - (index * 8))) & 0xFF).chr }
+      count.times do |index|
+        byte = if low.nil?
+                 (high_or_six >> (40 - (index * 8))) & 0xFF
+               elsif index < 2
+                 (high_or_six >> ((1 - index) * 8)) & 0xFF
+               else
+                 (low >> ((5 - index) * 8)) & 0xFF
+               end
+        @incoming << byte.chr
+      end
     end
   end
 

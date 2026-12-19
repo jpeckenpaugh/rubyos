@@ -67,17 +67,22 @@ class HostLink
     when KEY then keyboard.feed(head & 0xFF)
     when MOUSE
       mouse.move_to(data >> 16, data & 0xFFFF, (head >> 16) & 7, ((head >> 8) & 0xFF) - 128, head & 0xFF)
-    when CLIPBOARD then receive_clipboard((head >> 16) & 0xFF, ((head & 0xFFFF) << 32) | data)
-    when ADDRESS then ShareLink.receive((head >> 16) & 0xFF, ((head & 0xFFFF) << 32) | data)
+    when CLIPBOARD then receive_clipboard((head >> 16) & 0xFF, head & 0xFFFF, data)
+    when ADDRESS then ShareLink.receive((head >> 16) & 0xFF, head & 0xFFFF, data)
     end
   end
 
-  # count bytes of the host's clipboard, the first in the highest of the six bytes
-  def receive_clipboard(count, six_bytes)
+  # count bytes of the host's clipboard: high holds the first 2 bytes, low holds the next 4
+  def receive_clipboard(count, high, low)
     return Clipboard.take_from_host(+'') if count == 0
 
     count.times do |index|
-      Clipboard.text << ((six_bytes >> (40 - (index * 8))) & 0xFF).chr
+      byte = if index < 2
+               (high >> ((1 - index) * 8)) & 0xFF
+             else
+               (low >> ((5 - index) * 8)) & 0xFF
+             end
+      Clipboard.text << byte.chr
     end
   end
 
