@@ -116,6 +116,17 @@
   <div class="overlay-card chooser-card">
     <h2 id="chooser-title">Choose your RubyOS experience</h2>
     <p>Pick one viewport or a combination. Each view boots its own independent RubyOS instance.</p>
+    <div class="chooser-build">
+      <label class="chooser-wasm-choice" for="chooser-wasm-build" title="Kernel build: Default uses 64-bit WebAssembly memory up to 2 GB; 1 GB and 512 MB are 64-bit builds with lower limits; Low-Mem uses 32-bit memory and is selected automatically if a 64-bit build cannot start">
+        <span>Build</span>
+        <select id="chooser-wasm-build" aria-label="WebAssembly kernel build">
+          <option value="64">Default (wasm64, 2 GB)</option>
+          <option value="64-1g">wasm64, 1 GB</option>
+          <option value="64-512">wasm64, 512 MB</option>
+          <option value="32">Low-Mem (wasm32, 512 MB)</option>
+        </select>
+      </label>
+    </div>
     <div class="choices">
       <button type="button" data-views="mobile"><strong>Mobile</strong><span>360 × 480</span></button>
       <button type="button" data-views="tablet"><strong>Tablet</strong><span>768 × 1024</span></button>

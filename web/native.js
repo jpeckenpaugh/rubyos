@@ -59,6 +59,7 @@ const globalLog = document.getElementById('log');
 const instanceLogs = document.getElementById('instance-logs');
 const focusName = document.getElementById('focus-name');
 const wasmBuildSelect = document.getElementById('wasm-build');
+const chooserWasmBuildSelect = document.getElementById('chooser-wasm-build');
 const wireButton = document.getElementById('wire');
 const wirePopover = document.getElementById('wire-popover');
 const wireClose = document.getElementById('wire-close');
@@ -1224,9 +1225,14 @@ document.getElementById('fullscreen')?.addEventListener('click', () => {
   });
 });
 
+function syncWasmBuildSelects(build) {
+  if (wasmBuildSelect) wasmBuildSelect.value = build;
+  if (chooserWasmBuildSelect) chooserWasmBuildSelect.value = build;
+}
+
 function setWasmBuild(value) {
   const build = ['64-1g', '64-512', '32'].includes(value) ? value : '64';
-  if (wasmBuildSelect) wasmBuildSelect.value = build;
+  syncWasmBuildSelects(build);
   const params = new URLSearchParams(location.search);
   params.set('wasm', build);
   const query = params.toString();
@@ -1247,6 +1253,10 @@ function setWasmBuild(value) {
 if (wasmBuildSelect) {
   wasmBuildSelect.value = requestedWasm();
   wasmBuildSelect.addEventListener('change', () => setWasmBuild(wasmBuildSelect.value));
+}
+if (chooserWasmBuildSelect) {
+  chooserWasmBuildSelect.value = requestedWasm();
+  chooserWasmBuildSelect.addEventListener('change', () => setWasmBuild(chooserWasmBuildSelect.value));
 }
 
 document.getElementById('info')?.addEventListener('click', () => showAbout());

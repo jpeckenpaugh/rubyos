@@ -88,7 +88,19 @@ async function chooser(page) {
   for (const label of ['Gamer', 'QA & Debug', 'Math Homework']) {
     if (!scenarioLabels.includes(label)) throw new Error(`the chooser does not show the ${label} scenario`);
   }
-  console.log('ok: explanatory overlay, 7-option chooser and 3 scenarios');
+  const chooserBuild = page.locator('#chooser-wasm-build');
+  if (await chooserBuild.count() !== 1 || await chooserBuild.locator('option').count() !== 4) {
+    throw new Error('the chooser does not offer the 4 wasm build profiles');
+  }
+  await chooserBuild.selectOption('32');
+  const buildState = await page.evaluate(() => ({
+    wasm: new URLSearchParams(location.search).get('wasm'),
+    topbar: document.getElementById('wasm-build').value,
+  }));
+  if (buildState.wasm !== '32' || buildState.topbar !== '32') {
+    throw new Error(`the chooser build profile did not update the page: ${JSON.stringify(buildState)}`);
+  }
+  console.log('ok: explanatory overlay, 7-option chooser, 3 scenarios and wasm build profile');
 }
 
 async function run() {

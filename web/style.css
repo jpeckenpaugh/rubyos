@@ -122,6 +122,10 @@ button.primary:hover { border-color: #ff9ab3; background: linear-gradient(180deg
 .chooser-card { text-align: center; }
 .chooser-card h2 { margin: 0 0 6px; font-size: 22px; }
 .chooser-card p { margin: 0 0 16px; color: #a49dbb; }
+.chooser-build { display: flex; justify-content: center; margin: 0 0 16px; }
+.chooser-wasm-choice { display: inline-flex; align-items: center; gap: 6px; color: #a49dbb; font-size: 12px; }
+.chooser-wasm-choice select { margin: 0; padding: 4px 8px; border: 1px solid #3a3350; border-radius: 6px; background: #1d1929; color: #d8d4e6; font: inherit; font-size: 12px; cursor: pointer; }
+.chooser-wasm-choice select:hover { border-color: #ff3d6e; }
 .choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; text-align: left; }
 .choices button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-height: 74px; margin: 0; padding: 12px 14px; border-radius: 10px; background: #1d1929; color: #ece8f6; font: inherit; text-align: center; }
 .choices button:hover { border-color: #ff3d6e; background: #292234; }
