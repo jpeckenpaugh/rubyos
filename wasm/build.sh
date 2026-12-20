@@ -127,7 +127,7 @@ compile_kernel 32
 compile_objects 32
 link_target 32
 # enough of web/ to try it: python3 -m http.server will not do, the page needs the headers of web/serve.py
-cp web/index.html web/native.js web/desktop.js web/instance.js web/driver.js web/kernel-worker.js web/sound.js web/disk.js web/net.js web/style.css web/coi-serviceworker.js "$B/site/"
+cp web/index.html web/native.js web/desktop.js web/instance.js web/driver.js web/kernel-worker.js web/sound.js web/disk.js web/net.js web/sync.js web/style.css web/coi-serviceworker.js "$B/site/"
 mkdir -p "$B/site/scenarios"
 cp apps/checkers.rb "$B/site/scenarios/checkers.rb"
 ls -l "$B/site"
