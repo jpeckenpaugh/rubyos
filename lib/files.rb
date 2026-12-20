@@ -101,8 +101,17 @@ class FileStore
   end
 
   # Erases the disk, whatever is on it, and saves the files in memory to it.
-  # For a disk RubyOS refused at boot; from irb: files.format_disk
-  def format_disk
+  # For a disk RubyOS refused at boot. On a PC that disk may be the SSD with
+  # the PC's own system on it, so the disk's model has to be typed as well
+  # (from irb: files.format_disk('QEMU HARDDISK')); without it, or with
+  # another one, this only says which disk it would erase.
+  def format_disk(model = '')
+    disk = @volume.disk
+    return 'No disk to format' unless disk.present?
+
+    label = disk.model.empty? ? disk.name : disk.model
+    return "Not formatted. This erases #{disk.name} (#{label}): files.format_disk('#{label}')" if model != label
+
     @changed.clear
     @left_out.clear
     @told_left_out.clear

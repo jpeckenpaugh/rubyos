@@ -3,16 +3,32 @@
 # an interpreter in the same image and on the same heap.
 require_relative 'fluxpinel'
 require_relative 'lib/hw'
+require_relative 'lib/rtc'
+require_relative 'lib/acpi'
+require_relative 'lib/timer'
 require_relative 'lib/gfx'
+require_relative 'lib/screen'
 require_relative 'lib/input'
+require_relative 'lib/usb/usb_memory'
+require_relative 'lib/usb/xhci_rings'
+require_relative 'lib/usb/xhci_pci'
+require_relative 'lib/usb/xhci'
+require_relative 'lib/usb/usb_device'
+require_relative 'lib/usb/usb_hid'
+require_relative 'lib/usb/usb_hub'
+require_relative 'lib/usb/usb'
 require_relative 'lib/sched'
 require_relative 'lib/program'
+require_relative 'lib/disk'
 require_relative 'lib/ata'
+require_relative 'lib/ahci'
+require_relative 'lib/nvme'
 require_relative 'lib/rubyfs'
 require_relative 'lib/files'
 require_relative 'lib/network_card'
 require_relative 'lib/rtl8139'
 require_relative 'lib/e1000'
+require_relative 'lib/rtl8169'
 require_relative 'lib/net/bytes'
 require_relative 'lib/net/network'
 require_relative 'lib/net/tcp'
@@ -95,37 +111,34 @@ module RubyOS
     app
   end
 
-  # saves what the disk does not have yet, then has the keyboard controller reset the CPU
+  # saves what the disk does not have yet, then has the keyboard controller (or
+  # the chipset) reset the CPU
   def self.reboot
     @wm.windows.each { |win| win.app.closed } # apps save what they hold
     @files.flush
     HW.hw_outb(0x64, 0xFE)
+    HW.hw_outb(0xCF9, 0x02) # a PC without that controller: the chipset's reset register
+    HW.hw_outb(0xCF9, 0x06)
   end
 
   # Fluxpinel starts first and then calls this: the kernel's entry
   def self.main(_args)
-    # the interrupt controllers: vectors 32+, timer, keyboard, cascade; the mouse later
-    [[0x20, 0x11], [0xA0, 0x11], [0x21, 32], [0xA1, 40], [0x21, 4], [0xA1, 2],
-     [0x21, 1], [0xA1, 1], [0x21, 0xF8], [0xA1, 0xFF]].each { |port, v| HW.hw_outb(port, v) }
-    divisor = 1_193_182 / 100 # 100 Hz
-    HW.hw_outb(0x43, 0x36)
-    HW.hw_outb(0x40, divisor & 0xFF)
-    HW.hw_outb(0x40, divisor >> 8)
-    HW.hw_sti
+    SystemTimer.start # the interrupt controllers and 100 ticks a second (lib/timer.rb)
     Serial.log 'RubyOS: kernel up'
 
     width = HW.hw_viewport_width
     height = HW.hw_viewport_height
-    Gfx.mobile = width <= 480
-    lfb = HW.hw_map(PCI.memory_bar(PCI.find_class(PCI::DISPLAY)), (width * height * 4) + HostLink::SIZE)
-    Display.mode(width, height)
-    @host_link = HostLink.new(lfb, width, height)
+    Screen.open(width, height)
+    Gfx.mobile = Screen.width <= 480
+    Serial.log "screen: #{Screen.kind}; memory: #{HW.hw_stat(0) >> 20} MB in #{HW.hw_stat(3)} pieces"
+    @host_link = HostLink.new(Screen.mailbox, Screen.width, Screen.height)
     @sched = Scheduler.new
-    @files = FileStore.new(RubyFS.new(AtaDisk.new))
+    @files = FileStore.new(RubyFS.new(Disk.find))
     @net = Network.new(NetworkCard.find)
     Serial.log(@net.present? ? "net: #{@net.card_name}, #{MacAddress.text(@net.mac)}" : 'net: no network card')
+    Usb.start # keyboards and mice on USB, for PCs without PS/2 ones
     t = HW.hw_ticks
-    @wm = WM.new(width, height, lfb, @host_link)
+    @wm = WM.new(Screen.width, Screen.height, Screen.origin, @host_link)
     HW.hw_outb(0xA1, 0xEF) # IRQ 12, the mouse
     Serial.log "RubyOS: desktop painted in #{(HW.hw_ticks - t) * 10} ms"
     Wallpapers.keep_default(@wm.wallpaper)

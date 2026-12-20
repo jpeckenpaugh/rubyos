@@ -255,8 +255,15 @@ class Canvas
   def blur(radius) = @raster.blur(radius.to_i)
 end
 
-# The screen: the Bochs/QEMU display adapter (BGA) with a linear framebuffer
+# The screen's video memory. Display.mode sets the Bochs/QEMU display adapter
+# (BGA) to a linear framebuffer; lib/screen.rb decides between that and the
+# framebuffer the firmware set up. The address handed to present is that of
+# the desktop's top left pixel; a row of the screen is pitch bytes on, which
+# may be more than the desktop's width (a wider mode, or padding).
 module Display
+  @pitch = 1280 * 4
+  @swap_red_blue = false
+
   def self.mode(width, height)
     [[4, 0], [1, width], [2, height], [3, 32], [4, 0x41]].each do |register, value| # 0x41: on, linear
       HW.hw_outw(0x1CE, register)
@@ -264,15 +271,24 @@ module Display
     end
   end
 
-  # copies the rectangle of the back buffer to the framebuffer at address lfb
-  # @rbs (Canvas, untyped, untyped, untyped, untyped, untyped) -> void
-  def self.present(back, lfb, x, y, w, h)
-    back.raster.present(lfb.to_i, x.to_i, y.to_i, w.to_i, h.to_i)
+  # how the screen's memory is laid out: bytes per row, and whether red is in
+  # the lowest byte instead of blue (some firmware framebuffers)
+  def self.layout(pitch, swap_red_blue)
+    @pitch = pitch.to_i
+    @swap_red_blue = swap_red_blue ? true : false
   end
 
-  # copies all of a small image to the framebuffer of a screen_w x screen_h screen, its top left at (x, y)
+  def self.pitch = @pitch
+
+  # copies the rectangle of the back buffer to the screen whose top left is at address lfb
+  # @rbs (Canvas, untyped, untyped, untyped, untyped, untyped) -> void
+  def self.present(back, lfb, x, y, w, h)
+    back.raster.present(lfb.to_i, @pitch, @swap_red_blue, x.to_i, y.to_i, w.to_i, h.to_i)
+  end
+
+  # copies all of a small image to the screen_w x screen_h screen at lfb, its top left at (x, y)
   # @rbs (Canvas, untyped, untyped, untyped, untyped, untyped) -> void
   def self.present_at(image, lfb, screen_w, screen_h, x, y)
-    image.raster.present_at(lfb.to_i, screen_w.to_i, screen_h.to_i, x.to_i, y.to_i)
+    image.raster.present_at(lfb.to_i, @pitch, @swap_red_blue, screen_w.to_i, screen_h.to_i, x.to_i, y.to_i)
   end
 end

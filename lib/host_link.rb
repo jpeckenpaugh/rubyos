@@ -35,8 +35,9 @@ class HostLink
   CLIPBOARD = 3
   ADDRESS = 4
 
-  def initialize(lfb, width, height)
-    @base = lfb + (width * height * 4)
+  # mailbox: its address, after the screen of width x height (lib/screen.rb)
+  def initialize(mailbox, width, height)
+    @base = mailbox
     @copies_told = 0
     [SIGNATURE, SIGNATURE ^ 0xFFFFFFFF, width, height, BOOTING, 0, 0].each_with_index do |value, index|
       HW.hw_poke32(@base + (index * 4), value)

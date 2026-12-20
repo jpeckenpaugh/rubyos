@@ -170,44 +170,88 @@ class Mouse
     s
   end
 
-  def wait_write = (nil while HW.hw_inb(0x64) & 2 != 0)
+  # The i8042 controller's ports, and how long to wait for each answer: a
+  # tenth of a second, and at most so many looks should the timer not run.
+  STATUS = 0x64
+  DATA = 0x60
+  WAIT_TICKS = 10
+  WAIT_LOOKS = 200_000
+  LEFTOVERS = 64 # bytes at most to throw away after setup
+  PIC_MASK = 0x21 # the first interrupt controller's mask
+  KEYBOARD_IRQ = 2 # its bit for IRQ 1
 
-  def wait_read
-    n = 0
-    n += 1 while HW.hw_inb(0x64) & 1 == 0 && n < 100_000
-  end
+  # Many new PCs have no PS/2 controller; the empty bus reads 0xFF there.
+  def self.controller? = HW.hw_inb(STATUS) != 0xFF
 
-  def command(byte)
-    wait_write
-    HW.hw_outb(0x64, 0xD4)
-    wait_write
-    HW.hw_outb(0x60, byte)
-    wait_read
-    HW.hw_inb(0x60) # the ACK
-  end
-
-  # before IRQ 12 is unmasked: the answers are read here, not queued
-  def setup
-    wait_write
-    HW.hw_outb(0x64, 0xA8) # the second port on
-    wait_write
-    HW.hw_outb(0x64, 0x20)
-    wait_read
-    config = (HW.hw_inb(0x60) | 2) & ~0x20
-    wait_write
-    HW.hw_outb(0x64, 0x60)
-    wait_write
-    HW.hw_outb(0x60, config)
-    command(0xF6)
-    [200, 100, 80].each do |rate| # the IntelliMouse knock: a wheel
-      command(0xF3)
-      command(rate)
+  # waits until the status bit (1: an answer waiting, 2: still busy) is set or
+  # clear; false when the time is up
+  def status_reached?(bit, set)
+    started = HW.hw_ticks
+    looks = 0
+    while ((HW.hw_inb(STATUS) & bit) != 0) != set
+      looks += 1
+      return false if looks > WAIT_LOOKS || HW.hw_ticks - started > WAIT_TICKS
     end
-    command(0xF2)
-    wait_read
-    @size = HW.hw_inb(0x60) == 3 ? 4 : 3
-    command(0xF4)
-    HW.hw_inb(0x60) while HW.hw_inb(0x64) & 1 != 0 # nothing of the answers may be left for the interrupt
+    true
+  end
+
+  def ready_to_write? = status_reached?(2, false)
+  def answer_waiting? = status_reached?(1, true)
+
+  # a byte to the controller (STATUS) or the device (DATA), once it can take one
+  def sent?(port, byte)
+    return false unless ready_to_write?
+
+    HW.hw_outb(port, byte)
+    true
+  end
+
+  # the next byte the controller has, or -1 when none comes
+  def answer = answer_waiting? ? HW.hw_inb(DATA) : -1
+
+  # a byte for the mouse; true when it answered (its ACK)
+  def acknowledged?(byte) = sent?(STATUS, 0xD4) && sent?(DATA, byte) && answer >= 0
+
+  # Before IRQ 12 is unmasked: the answers are read here, not queued. Gives
+  # up at the first step that gets no answer, so that a PC without PS/2
+  # boots all the same (the keyboard needs no setup: it works as the
+  # firmware left it).
+  def setup
+    unless Mouse.controller?
+      Serial.log 'input: no PS/2 controller'
+      return
+    end
+    mask = HW.hw_inb(PIC_MASK)
+    HW.hw_outb(PIC_MASK, mask | KEYBOARD_IRQ) # the keyboard's interrupt would take the controller's answers
+    Serial.log 'input: no PS/2 mouse' unless mouse_ready?
+    throw_away_leftovers
+    HW.hw_outb(PIC_MASK, mask)
+  end
+
+  def mouse_ready?
+    return false unless sent?(STATUS, 0xA8) && sent?(STATUS, 0x20) # the second port on; the configuration?
+
+    config = answer
+    return false if config < 0
+    return false unless sent?(STATUS, 0x60) && sent?(DATA, (config | 2) & ~0x20) # its interrupt on, its clock on
+    return false unless acknowledged?(0xF6)
+
+    [200, 100, 80].each do |rate| # the IntelliMouse knock: a wheel
+      return false unless acknowledged?(0xF3) && acknowledged?(rate)
+    end
+    return false unless acknowledged?(0xF2)
+
+    @size = answer == 3 ? 4 : 3
+    acknowledged?(0xF4)
+  end
+
+  # nothing of the answers may be left for the interrupt
+  def throw_away_leftovers
+    count = 0
+    while count < LEFTOVERS && (HW.hw_inb(STATUS) & 1) != 0
+      HW.hw_inb(DATA)
+      count += 1
+    end
   end
 
   ACK = 0xFA

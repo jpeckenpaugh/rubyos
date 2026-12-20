@@ -1,3 +1,5 @@
+require_relative 'disk'
+
 # The first IDE hard disk (the master on the primary channel, QEMU's
 # -drive if=ide), driven in PIO mode: every sector goes through the data port
 # as 256 16-bit words, and the driver polls the status register instead of
@@ -9,7 +11,7 @@
 # An error or a timeout makes the disk failed? for good: every later read and
 # write does nothing. So a caller can run a sequence of them and ask once at
 # the end, and nothing is written after a write that went wrong.
-class AtaDisk
+class AtaDisk < Disk
   SECTOR_BYTES = 512
   MAX_SECTORS_PER_COMMAND = 255
 
@@ -52,6 +54,7 @@ class AtaDisk
   attr_reader :sectors, :model
 
   def initialize
+    super
     @sectors = 0
     @model = ''
     @failed = false
@@ -60,6 +63,7 @@ class AtaDisk
 
   def present? = @sectors > 0
   def failed? = @failed
+  def name = 'IDE disk'
 
   # reads count sectors, starting at sector lba, into bytes[offset..]
   def read(lba, count, bytes, offset)

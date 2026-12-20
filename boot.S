@@ -1,7 +1,13 @@
 /* Multiboot entry (32-bit) -> long mode -> kmain */
 .section .multiboot,"a"
 .align 4
-.long 0x1BADB002, 0x3, -(0x1BADB002+0x3)
+/* flags: modules aligned, memory info, a video mode */
+.long 0x1BADB002, 0x7, -(0x1BADB002+0x7)
+.long 0, 0, 0, 0, 0         /* load addresses: unused, the ELF header has them */
+/* the screen: a linear framebuffer, 1280x720, 32 bits a pixel. Under UEFI
+   and on a PC GRUB takes the nearest mode the firmware has; QEMU's -kernel
+   ignores the request and RubyOS sets the mode itself (lib/screen.rb). */
+.long 0, 1280, 720, 32
 .section .boot,"ax"
 .code32
 .globl start32

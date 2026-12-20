@@ -44,6 +44,8 @@ class MemoryDisk
 
   def present? = true
   def failed? = @failed
+  def model = 'Test disk'
+  def name = 'memory disk'
   def sectors = @bytes.size / AtaDisk::SECTOR_BYTES
   def flush = nil
 
@@ -307,7 +309,10 @@ class RubyFSTest < Minitest::Test
     @disk.bytes[511] = 0xAA
     store = boot
     store['note'] = 'mine'
-    assert_match(/On disk/, store.format_disk)
+    assert_match(/Not formatted.*format_disk\('Test disk'\)/, store.format_disk)
+    assert_match(/Not formatted/, store.format_disk('Other disk'))
+    assert_equal 0xAA, @disk.bytes[511] # untouched until the model is typed
+    assert_match(/On disk/, store.format_disk('Test disk'))
     store.flush
     assert_equal %w[hello.rb motd note todo], boot.names
   end

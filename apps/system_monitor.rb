@@ -9,14 +9,18 @@ module PreciseTime
   READ_BACK_CHANNEL0 = 0xC2 # latch the count and the status of channel 0
 
   def self.micros
-    loop do
+    return LocalApic.micros_since_boot if SystemTimer.local_apic? # the PIT may not even count then (lib/timer.rb)
+
+    tick = -1
+    into_tick = 0
+    while tick != HW.hw_ticks # an interrupt in between: the count belongs to another tick, read again
       tick = HW.hw_ticks
       Port.outb(0x43, READ_BACK_CHANNEL0)
       status = Port.inb(0x40)
       count = Port.inb(0x40) | (Port.inb(0x40) << 8)
-      # an interrupt in between: the count belongs to another tick, read again
-      return (tick * 10_000) + (counts_into_tick(status, count) * 10_000 / RELOAD) if HW.hw_ticks == tick
+      into_tick = counts_into_tick(status, count)
     end
+    (tick * 10_000) + (into_tick * 10_000 / RELOAD)
   end
 
   # Mode 3 (square wave) counts down by two, twice per period; the output

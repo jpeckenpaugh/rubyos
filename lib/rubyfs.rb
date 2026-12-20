@@ -17,7 +17,7 @@ class RubyFS
   MAGIC = 'RubyOSFS'.freeze
   VERSION = 1
   BLOCK_BYTES = 4096
-  SECTORS_PER_BLOCK = BLOCK_BYTES / AtaDisk::SECTOR_BYTES
+  SECTORS_PER_BLOCK = BLOCK_BYTES / Disk::SECTOR_BYTES
   MIN_BLOCKS = 64 # 256 KB
   MAX_BLOCKS = 16_384 # 64 MB: a larger disk is used up to here
 
@@ -26,13 +26,13 @@ class RubyFS
   ENTRY_BYTES = 64
   NAME_BYTES = 48
   ENTRIES_PER_BLOCK = BLOCK_BYTES / ENTRY_BYTES
-  ENTRIES_PER_SECTOR = AtaDisk::SECTOR_BYTES / ENTRY_BYTES
+  ENTRIES_PER_SECTOR = Disk::SECTOR_BYTES / ENTRY_BYTES
   MAX_FILES = DIRECTORY_BLOCKS * ENTRIES_PER_BLOCK
 
   TABLE_START = DIRECTORY_START + DIRECTORY_BLOCKS
   TABLE_ENTRY_BYTES = 4
   TABLE_ENTRIES_PER_BLOCK = BLOCK_BYTES / TABLE_ENTRY_BYTES
-  TABLE_ENTRIES_PER_SECTOR = AtaDisk::SECTOR_BYTES / TABLE_ENTRY_BYTES
+  TABLE_ENTRIES_PER_SECTOR = Disk::SECTOR_BYTES / TABLE_ENTRY_BYTES
   FREE = 0
   END_OF_FILE = 0xFFFF_FFFF
 
@@ -91,7 +91,7 @@ class RubyFS
     @state = NO_DISK
     @formatted_now = false
     @block = Array.new(BLOCK_BYTES, 0)
-    @sector = Array.new(AtaDisk::SECTOR_BYTES, 0)
+    @sector = Array.new(Disk::SECTOR_BYTES, 0)
     @saving = false
     @save_name = ''
     @save_text = ''
@@ -101,10 +101,12 @@ class RubyFS
     reset_contents
   end
 
-  # A disk that stops answering does nothing from then on (AtaDisk#failed?),
+  # A disk that stops answering does nothing from then on (Disk#failed?),
   # so the methods here run their reads and writes without asking each time.
   def state = @disk.failed? ? FAILED : @state
   def ready? = state == READY
+
+  attr_reader :disk
 
   # true when this boot found a blank disk and formatted it
   def formatted_now? = @formatted_now

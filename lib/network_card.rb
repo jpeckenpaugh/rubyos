@@ -21,12 +21,16 @@ class NetworkCard
   def transmit(_frame); end
 
   # the first card a driver here knows: QEMU's default for RubyOS, then
-  # VirtualBox's
+  # Intel's (VirtualBox's, QEMU's others, most Intel PCs'), then the Realtek
+  # of most desktop boards
   def self.find
     realtek = Rtl8139.new
     return realtek if realtek.present?
 
-    E1000.new
+    intel = E1000.new
+    return intel if intel.present?
+
+    Rtl8169.new
   end
 
   # the bytes in memory at address, as a frame

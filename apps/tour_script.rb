@@ -36,7 +36,7 @@ module TourScript
   end
 
   def self.music(tour)
-    card = AC97.shared.present? ? 'the sound card' : 'a sound card (this machine has none, so it stays silent)'
+    card = SoundCard.shared.present? ? 'the sound card' : 'a sound card (this machine has none, so it stays silent)'
     tour.say(heading(2, 'Every sample is Ruby'),
              "A synthesizer in Ruby plays the tune, and a driver in Ruby hands it to #{card}. " \
              'It runs as a task of the scheduler, so it keeps playing during the rest of the tour.')

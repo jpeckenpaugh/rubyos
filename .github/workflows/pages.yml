@@ -32,6 +32,11 @@ jobs:
       - run: ruby test/xray_test.rb
       - run: ruby test/graph_map_test.rb
       - run: ruby test/xray_map_test.rb
+      - run: ruby test/pc_boot_test.rb
+      - run: ruby test/usb_test.rb
+      - run: ruby test/disk_test.rb
+      - run: ruby test/network_cards_test.rb
+      - run: ruby test/timer_test.rb
 
   build:
     runs-on: ubuntu-24.04
@@ -52,7 +57,7 @@ jobs:
             graphify-out/graph.bin
             graphify-out/graph.json
             graphify-out/GRAPH_REPORT.md
-      - run: sudo apt-get update && sudo apt-get install -y musl-tools grub-pc-bin grub-common xorriso
+      - run: sudo apt-get update && sudo apt-get install -y musl-tools grub-pc-bin grub-efi-amd64-bin grub-common xorriso mtools
       - name: Cache Spinel and Fluxpinel
         uses: actions/cache@v4
         with:

@@ -121,24 +121,24 @@ class Raster
     end
   end
 
-  # copies the rectangle to the framebuffer at address lfb, 32 bits a pixel
-  # @rbs (Integer, Integer, Integer, Integer, Integer) -> void
-  def present(lfb, x, y, w, h)
+  # Copies the rectangle to the framebuffer at address lfb, 32 bits a pixel,
+  # a row every pitch bytes. swap: the screen wants red in the lowest byte.
+  # @rbs (Integer, Integer, bool, Integer, Integer, Integer, Integer) -> void
+  def present(lfb, pitch, swap, x, y, w, h)
     first_col = x.clamp(0, @w)
     last_col = (x + w).clamp(0, @w)
     row = y.clamp(0, @h)
     last_row = (y + h).clamp(0, @h)
     while row < last_row
-      start = (row * @w) + first_col
-      present_run(lfb + (start * 4), start, last_col - first_col)
+      present_row(lfb + (row * pitch) + (first_col * 4), (row * @w) + first_col, last_col - first_col, swap)
       row += 1
     end
   end
 
   # All of this image to the framebuffer of a screen_w x screen_h screen, its
   # top left at (x, y): for a small image that is not part of the back buffer.
-  # @rbs (Integer, Integer, Integer, Integer, Integer) -> void
-  def present_at(lfb, screen_w, screen_h, x, y)
+  # @rbs (Integer, Integer, bool, Integer, Integer, Integer, Integer) -> void
+  def present_at(lfb, pitch, swap, screen_w, screen_h, x, y)
     first_col = x < 0 ? 0 - x : 0
     last_col = x + @w > screen_w ? screen_w - x : @w
     row = y < 0 ? 0 - y : 0
@@ -146,10 +146,15 @@ class Raster
     return if last_col <= first_col
 
     while row < last_row
-      address = lfb + ((((y + row) * screen_w) + x + first_col) * 4)
-      present_run(address, (row * @w) + first_col, last_col - first_col)
+      address = lfb + ((y + row) * pitch) + ((x + first_col) * 4)
+      present_row(address, (row * @w) + first_col, last_col - first_col, swap)
       row += 1
     end
+  end
+
+  # @rbs (Integer, Integer, Integer, bool) -> void
+  def present_row(address, start, count, swap)
+    swap ? present_run_swapped(address, start, count) : present_run(address, start, count)
   end
 
   # count pixels from index start to video memory at address. Uses 32-bit
@@ -162,6 +167,20 @@ class Raster
     end_index = start + count
     while i < end_index
       HW.hw_poke32(address, pixels[i] & 0xFFFFFF)
+      i += 1
+      address += 4
+    end
+  end
+
+  # the same for a screen that keeps red in the lowest byte and blue in the third
+  # @rbs (Integer, Integer, Integer) -> void
+  def present_run_swapped(address, start, count)
+    pixels = @px
+    i = start
+    last = start + count
+    while i < last
+      pixel = pixels[i]
+      HW.hw_poke32(address, (pixel & 0xFF00) | ((pixel >> 16) & 0xFF) | ((pixel & 0xFF) << 16))
       i += 1
       address += 4
     end

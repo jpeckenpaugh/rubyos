@@ -27,7 +27,9 @@ At the `irb` prompt, `fetch("http://wttr.in/Tokyo?format=3")` returns the text o
 |------|--------------|
 | `lib/network_card.rb` | What the stack needs from a card (`receive` and `transmit` whole Ethernet frames), and `NetworkCard.find`, which takes the first card there is a driver for |
 | `lib/rtl8139.rb` | The driver of the Realtek RTL8139 card, QEMU's for RubyOS. It is polled; it uses no interrupt |
-| `lib/e1000.rb` | The driver of the Intel 82540EM (e1000), VirtualBox's "Intel PRO/1000 MT Desktop": rings of descriptors in memory, polled too |
+| `lib/e1000.rb` | The driver of Intel's gigabit cards, from the 82540EM (e1000, VirtualBox's "Intel PRO/1000 MT Desktop") to the 82574L, 82576, I210/I211 and the I217/I218/I219 in Intel chipsets: rings of descriptors in memory, polled too. See [the cards](#the-cards) |
+| `lib/rtl8169.rb` | The driver of the Realtek RTL8111/RTL8168, the card on most desktop boards. Untested |
+| `lib/hw.rb` (`PCI`) | Finds PCI devices on every bus, including those behind the bridges of PCI Express ports, where a real PC puts its network card |
 | `lib/net/network.rb` | Ethernet, ARP, IPv4, ICMP and UDP, and the `net` task that polls the card |
 | `lib/net/tcp.rb` | A TCP connection from RubyOS to a server: handshake, data in order, resending, closing |
 | `lib/net/dhcp.rb` | Asks for an address, the gateway and the DNS server |
@@ -116,6 +118,49 @@ What it does not do:
 - In the browser these are the frames between RubyOS and the page that plays the router (see
   below), not what leaves your computer; the page's answers have no UDP checksum, and Wire says so.
 
+## The cards
+
+`NetworkCard.find` takes the RTL8139 if there is one, then an Intel card, then a Realtek
+RTL8111/8168. Every card is found on any PCI bus. `ifconfig` in the Terminal names the card.
+
+| Card | Where | Driver | Tried |
+|------|-------|--------|-------|
+| Realtek RTL8139 | QEMU (`-device rtl8139`, RubyOS's default), the browser | `Rtl8139` | QEMU, browser |
+| Intel 82540EM, 82545EM, 82544GC | QEMU (`-device e1000`, `e1000-82545em`, `e1000-82544gc`), VirtualBox (PRO/1000 MT Desktop, MT Server) | `E1000`, family CLASSIC | QEMU, VirtualBox |
+| Intel 82574L | QEMU (`-device e1000e`, the default card of `-machine q35`) | `E1000`, family EXPRESS | QEMU (pc and q35) |
+| Intel 82576 | QEMU (`-device igb`) | `E1000`, family QUEUES | QEMU (pc, q35, and behind a PCI Express port) |
+| Intel I210, I211 | many desktop boards and small PCs | `E1000`, family QUEUES | **no**: not emulated |
+| Intel I217, I218, I219 | built into Intel chipsets: most Intel desktops and laptops since 2013 | `E1000`, family CHIPSET | **no**: not emulated |
+| Realtek RTL8111/8168, RTL8169 | most desktop boards with an AMD or Intel chipset and no Intel card | `Rtl8169` | **no**: not emulated |
+
+"Tried" means DHCP, `ping 10.0.2.2`, `host example.com`, `curl http://example.com/` in the
+Terminal and the Weather app. On real hardware none of these cards has been tried yet.
+
+What the untested ones rely on, and why it is believed to be right:
+
+- **I210, I211** have the 82576's registers (Linux drives all three with `igb`): the rings at
+  `0xC000`/`0xE000`, enabled one by one, the "advanced" receive descriptors QEMU's 82576 needs,
+  and a new link negotiation through the PHY after the reset. Their device ids are copper
+  I210 (`0x1533`, `0x157B` without flash) and the I211 (`0x1539`).
+- **I217, I218, I219** have the 82574L's registers for what RubyOS uses (Linux: `e1000e`).
+  But the card is shared with the chipset's management engine, and Linux resets it only after a
+  handshake with that engine and works around a list of errata. RubyOS does not reset this card:
+  it stops it, takes the address the firmware left in it, and sets up its rings. If the firmware
+  left the PHY switched off (laptops on battery may, Linux calls it "ULP"), the link stays down
+  and DHCP gives up after 6 seconds; the system works on without a network.
+- **RTL8111/8168** is programmed as Linux's `r8169` does at its core (reset, rings, receiver and
+  transmitter on) but without the per-revision PHY settings and firmware patches Linux loads
+  for many revisions. Some revisions may need them for a link. The 2.5-gigabit RTL8125 is a
+  different card and is not taken. `test/network_cards_test.rb` checks the driver against a
+  pretend card and a pretend PCI bus on the host (`ruby test/network_cards_test.rb`).
+- Intel I225 and I226 (2.5 gigabit) are not taken: Linux has a separate driver for them (`igc`)
+  and their registers and descriptors have not been checked closely enough to share this one.
+- Wi-Fi is out of reach.
+
+None of them can hold up the boot: every wait for a card has a time limit (each at most 0.2
+seconds), a card whose registers read all ones (gone, or asleep) is left alone, and only devices
+of the network class are touched.
+
 ## In VirtualBox
 
 `tools/virtualbox.sh` gives the VM an Intel PRO/1000 MT Desktop card on NAT. VirtualBox plays the
@@ -162,4 +207,4 @@ The page in the emulator (`pc.html`) has no network card.
   RubyOS opens connections; it does not accept any, so it cannot be a server yet.
 - An HTTP answer is held in memory whole. Text arrives as UTF-8; the fonts draw `?` for
   characters they do not have.
-- The RTL8139 and the e1000 are the only cards, and neither has been tried on a real one.
+- None of the cards has been tried on real hardware; see [the cards](#the-cards).

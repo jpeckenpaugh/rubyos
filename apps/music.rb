@@ -1,8 +1,12 @@
+require_relative '../lib/sound_card'
 require_relative '../lib/ac97'
+require_relative '../lib/hda_link'
+require_relative '../lib/hda_codec'
+require_relative '../lib/hd_audio'
 require_relative '../lib/synth'
 require_relative '../lib/songs'
 
-# Music: a player for the synthesizer's songs, through the AC97 driver.
+# Music: a player for the synthesizer's songs, through the sound card driver.
 # A scheduler task renders the sound a few buffers ahead, so it keeps
 # playing while the window is minimized (minimized windows get no tick).
 # The volume is the card's own, so a change is heard at once.
@@ -50,7 +54,7 @@ class Music < App
 
   # ---- the sound ----
 
-  def driver = AC97.shared
+  def driver = SoundCard.shared
 
   def synth
     unless @synth

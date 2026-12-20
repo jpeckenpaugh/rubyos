@@ -36,7 +36,7 @@ mouse pointer. Double-click an icon or use the start menu.
 | Terminal | A shell with history (↑ ↓), line editing, Tab completion and scrollback; `help` explains each command, `run FILE` runs a Ruby file, `install FILE` puts a live app into the start menu, `irb` is a prompt on the running kernel; `ping`, `host`, `curl`, `weather` and `ntp` use the network, and `tcpdump` prints its packets as they pass |
 | Code | A Ruby editor: syntax highlighting (also across lines: heredocs, `=begin`, open strings), auto-indent, brackets that close and show their partner, find (Ctrl+F), go to line (Ctrl+G), undo and redo. **F5** runs the file with Fluxpinel and shows the output, the result or the error; a file with an app in it gets a window ([Live apps](#live-apps)). In the browser, **F8** copies a [share link](#share-links) to the program |
 | Files | Lists, previews, sorts, renames, duplicates and deletes files; `.rb` files open in Code, `.paint` files in Paint |
-| Music | A player for eight public-domain tunes in two to four voices, played by a synthesizer and an AC97 sound card driver, both in Ruby; repeat and shuffle |
+| Music | A player for eight public-domain tunes in two to four voices, played by a synthesizer and a sound card driver (AC97 or Intel HD Audio), both in Ruby; repeat and shuffle |
 | Calculator | With operator precedence, parentheses and percent as on a pocket calculator (200 + 10 % = 220), by its own parser; a history of results to use again |
 | System Monitor | Memory, a CPU-busy estimate, tasks with their CPU share (and End task), PCI devices and the kernel log |
 | Clock | An analog clock, a calendar, a stopwatch, a timer with presets and an alarm |
@@ -187,11 +187,14 @@ JavaScript (`web/`) instead, which play the hardware: screen, sound card, disk, 
 | `lib/wm*.rb`, `lib/window.rb`, `lib/damage.rb` | The window manager and compositor |
 | `lib/wallpaper.rb`, `lib/frost.rb` | The wallpaper and the frosted glass |
 | `lib/wallpapers.rb`, `lib/wallpapers/`, `lib/preferences.rb`, `lib/wm_personal.rb` | The wallpapers of Settings and their painting task, the stored settings, what Settings changes on the desktop |
+| `lib/screen.rb` | Which screen to draw on: the Bochs display interface, or the framebuffer the firmware set up |
 | `lib/input.rb` | PS/2 keyboard and mouse drivers |
-| `lib/ac97.rb`, `lib/synth.rb`, `lib/songs.rb` | Sound card driver, synthesizer, songs |
+| `lib/usb/` | USB: the xHCI controller driver, hubs, keyboards and mice in the boot protocol ([below](#usb-keyboards-and-mice)) |
+| `lib/sound_card.rb`, `lib/ac97.rb`, `lib/hd_audio.rb`, `lib/hda_link.rb`, `lib/hda_codec.rb`, `lib/synth.rb`, `lib/songs.rb` | Sound: what players need from a card and which card is used, the AC97 and Intel HD Audio drivers, synthesizer, songs |
 | `lib/hw.rb`, `lib/sched.rb`, `os.rb` | PCI, the clock, the Fiber scheduler, interrupt controller and timer setup |
-| `lib/rtl8139.rb`, `lib/net/` | Network card driver; Ethernet, ARP, IPv4, ICMP, UDP, TCP, DHCP, DNS, NTP and HTTP ([docs/NETWORK.md](docs/NETWORK.md)) |
-| `lib/ata.rb`, `lib/rubyfs.rb`, `lib/files.rb` | IDE disk driver, the on-disk format, and the files ([docs/DISK.md](docs/DISK.md)) |
+| `lib/timer.rb`, `lib/acpi.rb`, `lib/rtc.rb` | The timer: the processor's local APIC timer, measured against the ACPI PM timer, the HPET or the CMOS clock (found through the ACPI tables), with the old PIT as the fallback; `timer=pit`, `timer=pmtimer`, `timer=hpet` or `timer=rtc` on the kernel's command line picks one. The CMOS clock in BCD or binary, 12 or 24 hours |
+| `lib/rtl8139.rb`, `lib/e1000.rb`, `lib/rtl8169.rb`, `lib/net/` | Network card drivers; Ethernet, ARP, IPv4, ICMP, UDP, TCP, DHCP, DNS, NTP and HTTP ([docs/NETWORK.md](docs/NETWORK.md)) |
+| `lib/disk.rb`, `lib/ata.rb`, `lib/ahci.rb`, `lib/nvme.rb`, `lib/rubyfs.rb`, `lib/files.rb` | Disk drivers (IDE, SATA, NVMe) and the choice of disk, the on-disk format, and the files ([docs/DISK.md](docs/DISK.md)) |
 | `lib/live.rb`, `apps/installed_apps.rb`, `apps/live_examples.rb` | Live apps and sketches: the bridge between a compiled window and an interpreted app, the apps the user installed, the two examples |
 | `lib/xray_data.rb`, `lib/xray_pack.rb`, `tools/xray*` | What the build knows about the compiled kernel, for the X-ray app ([docs/XRAY.md](docs/XRAY.md)) |
 | `apps/` | The apps |
@@ -226,7 +229,9 @@ statically with musl, as for a normal Linux program. The program then runs in ri
   trap" state while the Fiber waits, so that the other tasks get their alarms, and a deep stack
   for a program's Fiber.
 - The screen is set to 1280 × 720 through the Bochs display interface, which QEMU's standard VGA and
-  VirtualBox's VBoxVGA and VMSVGA cards all have; the driver finds the card by its PCI class. Ruby draws into an
+  VirtualBox's VBoxVGA and VMSVGA cards all have; the driver finds the card by its PCI class. Without
+  that interface (a real PC) RubyOS draws on the framebuffer the firmware set up, which GRUB passes on:
+  the desktop sits in the middle of a larger mode, black around it (`lib/screen.rb`). Ruby draws into an
   Integer array and copies the changed rectangles to video memory. What is hidden behind a window
   is not drawn, and the mouse pointer is drawn straight onto the screen, so moving it draws nothing else.
 
@@ -271,9 +276,11 @@ qemu-system-x86_64 -m 512 -cdrom rubyos.iso -vga std -audiodev sdl,id=snd -devic
   -netdev user,id=net -device rtl8139,netdev=net
 ```
 
-`tools/make-iso.sh` makes it from `build/rubyos.elf` (it needs `grub-pc-bin`, `grub-common` and `xorriso`).
-It is tested in QEMU and VirtualBox. It boots by BIOS, not UEFI, and the picture needs the Bochs
-display interface those emulate, so it is for virtual machines, not for a USB stick in a real PC.
+`tools/make-iso.sh` makes it from `build/rubyos.elf` (it needs `grub-pc-bin`, `grub-efi-amd64-bin`,
+`grub-common`, `xorriso` and `mtools`). The image boots by BIOS and by UEFI, from a CD or written as it is
+to a USB stick (`dd if=rubyos.iso of=/dev/sdX bs=4M`). GRUB hands the kernel the firmware's framebuffer
+where there is no Bochs display interface (`lib/screen.rb`). It is tested in QEMU (BIOS and UEFI) and
+VirtualBox, not yet on a real PC. `tools/qemu-pc.sh` boots it in QEMU on machines that look like a PC.
 
 ### In VirtualBox
 
@@ -290,10 +297,10 @@ start it once more, with your files still on its disk. To set a VM up by hand in
 | Memory | 512 MB | |
 | Graphics controller | VMSVGA or VBoxVGA | VBoxSVGA has not been tried |
 | Network adapter | Intel PRO/1000 MT Desktop (82540EM), NAT | RubyOS has no driver for the PCnet card VirtualBox picks for "Other" |
-| Hard disk | on an IDE controller | RubyOS has no SATA driver: on SATA it boots, but files stay in memory |
-| CD | `rubyos.iso`, on the IDE controller too | |
-| Audio | ICH AC97 | |
-| EFI | off | |
+| Hard disk | on a SATA (AHCI) controller; IDE and NVMe work too | |
+| CD | `rubyos.iso`, on the SATA (or IDE) controller | |
+| Audio | ICH AC97 | Intel HD Audio plays too |
+| EFI | off or on | `RUBYOS_VM_FIRMWARE=efi tools/virtualbox.sh` makes a VM that boots by UEFI |
 
 Tested with VirtualBox 7.2 on Linux, headless: the desktop, keyboard, sound (VirtualBox played the
 driver's buffers), the e1000 network with DHCP, and files kept on the disk across a reboot. The mouse
@@ -312,6 +319,79 @@ docker run --rm -e BOOT_WAIT=40 -v "$PWD:/os" rubyos-qemu sh /os/drive.sh shot "
 
 `patches/` has a small fix for Fluxpinel's single-threaded build (`THREADS=0`). It is merged upstream
 ([matz/spinel#14615](https://github.com/matz/spinel/pull/14615)), after the commit that `setup.sh` uses.
+
+### USB keyboards and mice
+
+PCs without PS/2 ports have their keyboard and mouse on USB. `lib/usb/` drives the xHCI controller
+every PC since about 2012 has (all of them, on any PCI bus): it takes the controller from the
+firmware, resets it, sets up the devices on its ports and behind USB 2 and USB 1.1 hubs, and asks
+keyboards and mice for their boot-protocol reports, polled with the rest of the input. Key presses
+become the scancodes a PS/2 keyboard sends (with key repeat, which USB keyboards leave to the
+computer), movements go to the same `Mouse`. Devices may be plugged in and out while RubyOS runs.
+Without an xHCI controller nothing changes; the older EHCI and OHCI controllers of PCs from before
+2012 are not driven, so there only a PS/2 keyboard, or the firmware's USB legacy emulation, works.
+The serial log says what was found (`usb: port 5: keyboard`) and when each device first reported.
+
+Tried in QEMU (`-machine q35,i8042=off -device qemu-xhci -device usb-kbd -device usb-mouse`, also
+with `nec-usb-xhci`, behind `-device usb-hub`, and with devices added and removed at run time) and
+in VirtualBox 7.2 (`--usbxhci on --keyboard usb --mouse usb`: typing; the mouse was found, moving it
+was not tried). Not yet on a real PC. `ruby test/usb_test.rb` tests the scancodes and the rings on the host.
+
+## On a real PC
+
+RubyOS has drivers for the hardware of a PC from the last ten years or so, and the CD image boots on
+one by BIOS or by UEFI. **None of it has been tried on a real PC yet**: everything below was tested in
+QEMU and VirtualBox only. If you try it, your report is what tells whether it works.
+
+**Your disks are safe.** RubyOS writes only to a disk that is blank in its first 128 KB or that already
+holds RubyOS's own format. A disk with anything else on it (Windows, Linux, a partition table) is
+left untouched, read but never written: the log says "Unknown disk left untouched", and your files
+then stay in memory until you switch off. RubyOS installs nothing; it runs from the stick. Only
+`files.format_disk('MODEL')` typed at `irb`, with the disk's model spelled out, erases such a disk
+(see docs/DISK.md); don't do that to a disk you want to keep.
+
+**Write the image to a USB stick** (everything on the stick is lost):
+
+- Linux: find the stick with `lsblk`, then `sudo dd if=rubyos.iso of=/dev/sdX bs=4M conv=fsync`
+  (`/dev/sdX` is the whole stick, not a partition such as `/dev/sdX1`).
+- macOS: find it with `diskutil list`, then `diskutil unmountDisk /dev/diskN` and
+  `sudo dd if=rubyos.iso of=/dev/rdiskN bs=4m`.
+- Windows: [Rufus](https://rufus.ie/) in **DD image mode** (it asks when you pick the ISO; ISO mode
+  does not work), or [balenaEtcher](https://etcher.balena.io/).
+
+**Boot from it.** Switch **Secure Boot off** in the firmware setup: RubyOS's GRUB is not signed.
+Then pick the stick in the boot menu (often F12, F11, F8 or Esc right after switching on). Both UEFI
+and legacy BIOS (CSM) work; with UEFI the desktop uses the screen the firmware set up, centred with
+black around it on a larger screen. Under a legacy BIOS the firmware may only offer 640 × 480, and the
+desktop shrinks to that.
+
+| Part | Drivers | Not there |
+|------|---------|-----------|
+| Screen | The framebuffer the firmware (UEFI GOP or VESA BIOS) set up, 32 bits a pixel | No graphics card driver: the resolution is the firmware's, and without a framebuffer the screen stays dark |
+| Keyboard, mouse | PS/2; USB keyboards and mice on an xHCI controller, also behind USB 2 and USB 1.1 hubs | EHCI/OHCI-only PCs (before about 2012), touchpads on I2C, keyboards outside the boot protocol; US layout only |
+| Disk | IDE, SATA (AHCI) and NVMe | Intel RST/RAID or VMD mode hides the disks: set the firmware to AHCI |
+| Network | Realtek RTL8139 and RTL8111/8168 (untested); Intel e1000, 82574L, 82576, I210/I211 and I217/I218/I219 (the last ones untested); wired, plain HTTP | Wi-Fi, Intel I225/I226, Realtek RTL8125 |
+| Sound | AC97, Intel HD Audio (analog outputs) | Controllers that need a DSP (many laptops since 2015), speaker amplifiers on a codec GPIO |
+| Timer | The processor's local APIC timer, measured against the ACPI PM timer, the HPET or the CMOS clock; the old PIT where it has none | |
+| Memory | Up to 1 GB is used, from the firmware's memory map | |
+
+Without a driver for a part, RubyOS still starts: files stay in memory, there is no network, Music
+shows "No sound card".
+
+**Tell us how it went**: open an issue on GitHub with the PC's make and model and a photo of the
+screen (most PCs have no serial port for the log). If it gets as far as the desktop, the Terminal's
+`ifconfig` and System Monitor's device list say what was found. If it stops before, a photo of
+whatever is on the screen helps.
+
+What was tried, in emulators only: `tools/pc-check-qemu.sh` boots the image by UEFI on QEMU's q35
+machine with no PS/2 controller, a USB keyboard and mouse behind a USB hub, the firmware's
+framebuffer (ramfb at 800 × 600, QXL at 1280 × 720), a SATA or an NVMe disk, Intel HD Audio and an
+Intel 82574L, and checks typing, clicking and dragging a window, files across a reboot, DHCP and
+`curl`, Music in a recording, and the timer against the clock. `tools/pc-check-vbox.sh` does most of
+that in VirtualBox by BIOS and by UEFI (with HD Audio, USB input, SATA or NVMe), and
+`tools/qemu-pc.sh` tries the boot on more kinds of machine. With virtio-gpu under UEFI there is no
+framebuffer at all (its firmware driver has none), and the screen stays dark while the rest runs;
+a real graphics card's firmware normally gives one.
 
 ## In the browser
 
@@ -437,14 +517,14 @@ pages together (`web/assemble.sh`), boots the WebAssembly port in a headless bro
   no longer loads is left out of the start menu; its name there changes only at `install` or at boot.
 - Windows are drawn whole while they are dragged or resized: under CPU emulation that is some
   tens of milliseconds a step for a large window. A full-screen redraw takes about 0.1 s.
-- Files are kept on the first IDE disk (`build/disk.img`), in RubyOS's own format; all of them
+- Files are kept on a disk (`build/disk.img`; IDE, SATA or NVMe) in RubyOS's own format; all of them
   are held in memory too. No directories, at most 128 files and 64 MB. A change reaches the disk
   a moment after it is made: `reboot` and Restart wait for that, switching QEMU off does not.
   Without a disk, files are lost on reboot. In the browser the disk is kept in that browser's storage
   for the page: another browser, a private window or cleared site data starts with a blank one, and
   two tabs open at once overwrite each other's disk. More in [docs/DISK.md](docs/DISK.md).
 - The network speaks plain HTTP only: there is no TLS, so no HTTPS. It is IPv4 only, opens
-  connections but accepts none, and its two cards (RTL8139, Intel e1000) were only tried in QEMU and VirtualBox. In the browser
+  connections but accepts none, and its cards (RTL8139, Intel e1000/e1000e/igb) were only tried in QEMU and VirtualBox; the Intel I21x and Realtek RTL8111 drivers are untested. In the browser
   the page makes the HTTP requests for RubyOS, so only servers that allow other sites' pages to read
   them (CORS) answer, and `ntp` gets the time of your own computer. Wire and `tcpdump` see only the
   frames that pass while they are open (the newest 256), and in the browser those are the frames
@@ -462,7 +542,13 @@ pages together (`web/assemble.sh`), boots the WebAssembly port in a headless bro
   that started the tour also unlocked the page's sound; the plasma draws coarser cells on a slow machine.
 - The timer and the alarm show a notification and make no sound.
 - The volume slider sets the AC97 master volume register with a curve tuned for QEMU, which scales
-  the sound linearly; a real codec takes 1.5 dB per step and will sound quieter at the low end.
+  the sound linearly; a real codec takes 1.5 dB per step and will sound quieter at the low end. On
+  HD Audio it sets the DAC's amplifier, in even steps up to 0 dB.
+- The HD Audio driver has been tried in QEMU (`intel-hda` and `ich9-intel-hda` with `hda-duplex`,
+  `hda-output`, `hda-micro`) and VirtualBox (its SigmaTel codec), not on a real PC. It plays on every
+  output pin at once (speakers do not go quiet when headphones are plugged in), finds controllers
+  behind PCI bridges, and skips HDMI-only controllers; laptops whose speaker amplifier hangs on a
+  codec GPIO pin, or controllers that only work through a DSP, stay silent.
 - System Monitor's CPU share per task counts 10 ms timer ticks, so short steps are under-counted, and
   all windows are one task (`desktop`).
 - Code's bracket matching and auto-closing do not know strings from code, and its highlighter follows
@@ -475,8 +561,10 @@ pages together (`web/assemble.sh`), boots the WebAssembly port in a headless bro
 - X-ray lists RubyOS's own methods, not Spinel's built-in classes or the interpreter. Its sizes are measured
   before linking, about half of the signatures have an `untyped` in them, and its data adds about 1 MB
   to the kernel. More in [docs/XRAY.md](docs/XRAY.md).
-- It has only been run in QEMU, VirtualBox and the browser, not on a real machine. The screen driver
-  needs the Bochs display interface of virtual machines, so on real hardware it would boot without a picture.
+- It has only been run in QEMU, VirtualBox and the browser, not on a real machine ([On a real PC](#on-a-real-pc)).
+- On a firmware framebuffer smaller than 1280 × 720 the desktop shrinks to the screen (1024 × 768 gives
+  1024 × 720) and windows that need more room are cut off. Framebuffers of other than 32 bits a pixel are
+  not used.
 
 ## License
 

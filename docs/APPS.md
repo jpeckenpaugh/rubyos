@@ -116,10 +116,14 @@ What users expect of every app:
   task can stop after any row) and add it to `Wallpapers::NAMES` and `Wallpapers.design`.
 - `Dice.new(seed)` (`lib/dice.rb`): repeatable random numbers, `roll(limit)` and `between(low, high)`.
 - Hardware: `Port.inb/outb/inw/outw/inl/outl`, `Port.peek32/poke32(address)`,
-  `PCI.find(vendor, device)` → device number or -1, `PCI.bar(device, n)`,
-  `PCI.enable(device)` (bus mastering), `HW.hw_dma(bytes)` → physically
-  contiguous memory (1 MB in total), `HW.hw_map(phys, bytes)` for MMIO.
-  `HW.hw_peek8/poke8/peek16/poke16/peek32/poke32` access memory by address.
+  `PCI.find(vendor, device)` → device number (`bus << 8 | slot << 3 | function`, on any bus) or -1,
+  `PCI.find_any(vendor, ids, class)`, `PCI.all_of(class_code)` (such as `0x010802`, NVMe) and
+  `PCI.all_of_subclass(0x0403)` → every match, `PCI.bar(device, n)`, `PCI.memory_region(device, n)`
+  (64-bit, 0 for I/O), `PCI.enable(device)` (bus mastering), `PCI.enable_polled(device)` (and its
+  interrupt off), `HW.hw_dma(bytes)` → physically contiguous memory below 1 GB (16 MB in total, never
+  given back), `HW.hw_map(phys, bytes)` for MMIO. `HW.hw_peek8/poke8/peek16/poke16/peek32/poke32`
+  access memory by address. Every wait on hardware needs a limit in `HW.hw_ticks` (100 a second), and
+  a missing device reads all ones.
 - The network ([NETWORK.md](NETWORK.md)): `RubyOS.net.up?`, `RubyOS.net.start(HttpRequest.new(RubyOS.net, url))`,
   then `done?`, `failed?`, `error`, `status` and `body` in `tick`. Plain HTTP only.
   `RubyOS.net.capture` is the packet tap that Wire and `tcpdump` read: `watch`, `after(number)`, `unwatch`.

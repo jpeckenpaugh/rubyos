@@ -34,12 +34,12 @@ class WM
   # Ctrl+C, pressed while a program runs and no frame reads the keyboard
   # (Scheduler#stop_requested?)
   def interrupt_key?
-    @host_link&.poll(@keyboard, @mouse)
+    poll_other_input
     @keyboard.interrupt_pressed?
   end
 
   def handle_keys
-    @host_link&.poll(@keyboard, @mouse)
+    poll_other_input
     @keyboard.poll.each { |event| key(event) }
     finish_switching if switching? && !@keyboard.alt_held?
   end
@@ -73,12 +73,19 @@ class WM
     end
   end
 
+  # input from elsewhere than the PS/2 ports: the browser page, USB
+  def poll_other_input
+    @host_link&.poll(@keyboard, @mouse)
+    Usb.poll(@keyboard, @mouse)
+  end
+
   # the logo key, or Ctrl+Esc for keyboards (and browsers) that keep it
   def menu_shortcut?(event) = event.name == 'super' || (event.ctrl && event.name == 'esc')
 
   # ---- mouse ----
   def handle_mouse
     @mouse.poll
+    Usb.poll(@keyboard, @mouse)
     wheel = @mouse.take_wheel
     turn_wheel(wheel) if wheel != 0
     @mouse.take_states.each { |x, y, buttons, clicks| mouse_state(x, y, buttons, clicks) }
