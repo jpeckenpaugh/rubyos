@@ -56,7 +56,7 @@ require_relative 'lib/graph_map_data'
 require_relative 'apps/registry'
 
 module RubyOS
-  VERSION = '0.3.1'.freeze
+  VERSION = '0.3.3'.freeze
 
   def self.wm = @wm
   def self.sched = @sched

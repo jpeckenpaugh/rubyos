@@ -8,7 +8,7 @@
 // canvas. The module-level exports below are the legacy single-screen
 // connection used by pc.js (and by any page with a #screen canvas).
 
-import { attachScreenSync } from './sync.js?v=0.3.1b';
+import { attachScreenSync } from './sync.js?v=0.3.3';
 
 export let WIDTH = 1280;
 export let HEIGHT = 720;

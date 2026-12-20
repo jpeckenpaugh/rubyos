@@ -12,8 +12,9 @@ This is an experiment to find out how far it can go, not a system to use for rea
 
 **Try it in the browser: https://rubyos.lodolite.studio/** (fork of [Largo/rubyos](https://github.com/Largo/rubyos); how: see [In the browser](#in-the-browser)).
 
-## Browser Experiences, Edge INDEX & Wire (v0.3.1 – v0.3.2)
+## Browser Experiences, Edge INDEX & Wire (v0.3.1 – v0.3.3)
 
+- **PC Hardware & Upstream Merge (`v0.3.3`):** Merged upstream Largo/rubyos pc-modern support: UEFI/firmware framebuffer, xHCI USB keyboards and mice, AHCI/NVMe disks, Intel HD Audio, more network cards, local APIC timer with PIT fallback, and safer disk selection. The standalone WASM build also now copies `sync.js` and skips PS/2 probing in the browser.
 - **Multi-Display & Experiences (`v0.3.1`):** Boot independent `Desktop` (`1280×720`), `Tablet` (`768×1024`), and `Mobile` (`360×480`) RubyOS WebAssembly instances side by side via `?views=desktop,tablet,mobile`, or launch curated scenarios from **Choose an Experience**:
   - **QA & Debug:** `checkers.rb` in Code, X-ray kernel map, and Checkers.
   - **Gamer:** Byte-Y-Mice, Chess, and Checkers across three devices.

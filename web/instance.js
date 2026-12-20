@@ -1,10 +1,10 @@
 // One independent RubyOS instance of the web hypervisor: its own worker and
 // WebAssembly memory, HostLink screen/input, canvas, sound card connection,
 // network router and namespaced disk.
-import { createScreen } from './desktop.js?v=0.3.1b';
-import { connectSound } from './sound.js?v=0.3.1b';
-import { createDisk } from './disk.js?v=0.3.1b';
-import { connectNetwork } from './net.js?v=0.3.1b';
+import { createScreen } from './desktop.js?v=0.3.3';
+import { connectSound } from './sound.js?v=0.3.3';
+import { createDisk } from './disk.js?v=0.3.3';
+import { connectNetwork } from './net.js?v=0.3.3';
 
 export const VIEWPORTS = {
   desktop: { name: 'Desktop', width: 1280, height: 720 },
@@ -26,7 +26,7 @@ export function requestedWasm() {
 
 function workerUrl(wasm) {
   const params = new URLSearchParams(location.search);
-  params.set('v', '0.3.1b');
+  params.set('v', '0.3.3');
   params.set('wasm', wasm);
   return `kernel-worker.js?${params.toString()}`;
 }

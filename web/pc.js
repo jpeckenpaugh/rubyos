@@ -3,7 +3,7 @@
 // input on; QEMU's own ways in, the monitor and the serial port, are slow to
 // pass input on in QEMU Wasm.
 import initEmscriptenModule from './qemu/out.js';
-import { WIDTH, HEIGHT, SIGNATURE, connect, showStatus } from './desktop.js?v=0.3.1b';
+import { WIDTH, HEIGHT, SIGNATURE, connect, showStatus } from './desktop.js?v=0.3.3';
 
 const SERIAL = new URLSearchParams(location.search).has('serial'); // ?serial shows the kernel's log
 const ROMS = ['bios-256k.bin', 'vgabios-stdvga.bin', 'kvmvapic.bin', 'linuxboot_dma.bin', 'multiboot_dma.bin'];

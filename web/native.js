@@ -2,8 +2,8 @@
 // and a dashboard of 1 to 3 independent RubyOS instances fitted to the host
 // viewport. Each instance lives in its own worker, memory, canvas and
 // input/screen connection (see instance.js).
-import { createInstance, requestedWasm, VIEWPORTS } from './instance.js?v=0.3.1b';
-import { createScenarioDriver, scenarioCanDrive } from './driver.js?v=0.3.1b';
+import { createInstance, requestedWasm, VIEWPORTS } from './instance.js?v=0.3.3';
+import { createScenarioDriver, scenarioCanDrive } from './driver.js?v=0.3.3';
 import {
   WIRE_LIST_URL,
   buildWireUrl,
@@ -12,7 +12,7 @@ import {
   parseSyncConfig,
   sanitizeWireId,
   startHostSync,
-} from './sync.js?v=0.3.1b';
+} from './sync.js?v=0.3.3';
 
 const ORDER = ['desktop', 'tablet', 'mobile'];
 const ROW_ORDER = ['mobile', 'desktop', 'tablet'];

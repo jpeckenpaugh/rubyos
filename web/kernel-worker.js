@@ -15,7 +15,7 @@ const BUILD_FILES = {
   '32': 'rubyos32',
 };
 const buildBase = BUILD_FILES[wasmBuild];
-importScripts(`${buildBase}.js?v=0.3.1b`);
+importScripts(`${buildBase}.js?v=0.3.3`);
 const wasmFile = `${buildBase}.wasm`;
 
 let kernelStarted = false;
@@ -39,7 +39,7 @@ const pointerArgument = wasmBuild === '32'
 // compiles what has arrived. total is 0 when the server compresses: then the
 // length it announces is not the one counted here.
 function instantiateWithProgress(imports, done) {
-  fetch(`${wasmFile}?v=0.3.1b`).then((response) => {
+  fetch(`${wasmFile}?v=0.3.3`).then((response) => {
     if (!response.ok) throw new Error(`HTTP ${response.status} loading ${wasmFile}`);
     const total = response.headers.get('Content-Encoding') ? 0 : Number(response.headers.get('Content-Length'));
     let received = 0;
