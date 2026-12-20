@@ -10,8 +10,8 @@
 export const BATCH_INTERVAL_MS = 100;
 export const HEARTBEAT_INTERVAL_MS = 2000;
 export const CHANNEL_PREFIX = 'rubyos-sync-';
-export const WIRE_WS_URL = 'wss://wire.lodolite.studio/ws';
-export const WIRE_LIST_URL = 'https://wire.lodolite.studio/wires';
+export const WIRE_WS_URL = 'wss://wire.rubyos.net/ws';
+export const WIRE_LIST_URL = 'https://wire.rubyos.net/wires';
 
 const MAX_WS_OUTBOX = 256;
 const WIRE_ID_ALPHABET = 'abcdefghijklmnopqrstuvwxyz0123456789';
@@ -83,7 +83,7 @@ export function buildWireUrl({
   scenario = '',
   isPublic = false,
   ws = WIRE_WS_URL,
-  base = (typeof location !== 'undefined' ? location.href : 'https://rubyos.lodolite.studio/'),
+  base = (typeof location !== 'undefined' ? location.href : 'https://rubyos.net/'),
 } = {}) {
   const url = new URL(base);
   url.hash = '';
