@@ -1,7 +1,7 @@
 # Virtio-mmio block and network devices, backed by arch/aarch64/kernel.c.
 # Only compiled for the AArch64 target (the guard is folded away by Spinel
 # before require resolution on x86_64 and wasm builds).
-if RUBY_PLATFORM.start_with?('aarch64') && defined?(AARCH64) && AARCH64
+if RUBY_PLATFORM.start_with?('aarch64') && defined?(AARCH64) && AARCH64 && !(defined?(LINUX_AARCH64) && LINUX_AARCH64)
   module VirtIO
     ffi_func :hw_blk_present, [], :long
     ffi_func :hw_blk_sectors, [], :long

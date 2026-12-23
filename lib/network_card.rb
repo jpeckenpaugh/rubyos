@@ -24,7 +24,10 @@ class NetworkCard
   # Intel's (VirtualBox's, QEMU's others, most Intel PCs'), then the Realtek
   # of most desktop boards
   def self.find
-    if RUBY_PLATFORM.start_with?('aarch64') && defined?(AARCH64) && AARCH64
+    if RUBY_PLATFORM.start_with?('aarch64') && defined?(AARCH64) && AARCH64 && defined?(LINUX_AARCH64) && LINUX_AARCH64
+      return nil # Linux userspace target: no emulated network card yet
+    end
+    if RUBY_PLATFORM.start_with?('aarch64') && defined?(AARCH64) && AARCH64 && !(defined?(LINUX_AARCH64) && LINUX_AARCH64)
       virtio = VirtioNet.new
       return virtio if virtio.present?
     end

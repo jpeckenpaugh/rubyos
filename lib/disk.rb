@@ -51,9 +51,13 @@ class Disk
   # keeps the disk it has always used
   def self.all
     found = []
-    if RUBY_PLATFORM.start_with?('aarch64') && defined?(AARCH64) && AARCH64
+    if RUBY_PLATFORM.start_with?('aarch64') && defined?(AARCH64) && AARCH64 && !(defined?(LINUX_AARCH64) && LINUX_AARCH64)
       virtio = VirtioBlk.new
       found << virtio if virtio.present?
+    end
+    if RUBY_PLATFORM.start_with?('aarch64') && defined?(AARCH64) && AARCH64 && defined?(LINUX_AARCH64) && LINUX_AARCH64
+      linux = LinuxDisk.new
+      found << linux if linux.present?
     end
     ide = AtaDisk.new
     found << ide if ide.present?

@@ -52,6 +52,15 @@ RUBYOS_AARCH64_DISPLAY=cocoa ./run-aarch64.sh \
   -device virtio-net-device,netdev=n0 -netdev user,id=n0
 ```
 
+### Linux/AArch64 userspace target
+
+RubyOS also builds as a static AArch64 Linux ELF (`build-linux-aarch64/rubyos-linux-aarch64`)
+that runs the desktop as a normal process under Unkernel or AArch64 Linux, using `/dev/fb0`,
+`/dev/input/event*`, a file-backed RubyFS disk (`RUBYOS_DISK` or `disk.img`) and a 100 Hz
+`SIGALRM` timer. Build it with [`build-linux-aarch64.sh`](build-linux-aarch64.sh); see
+[`arch/linux-aarch64/README.md`](arch/linux-aarch64/README.md) for devices and environment
+variables. Network and audio are absent for now.
+
 ## The desktop
 
 Everything on the screen is drawn by Ruby, pixel by pixel: the wallpaper, anti-aliased text in

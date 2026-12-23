@@ -106,10 +106,10 @@ class Network
     @capture = PacketCapture.new
   end
 
-  def present? = @card.present?
-  def card_name = @card.name
+  def present? = @card ? @card.present? : false
+  def card_name = @card ? @card.name : 'none'
   def up? = @address != IPv4::NONE
-  def mac = @card.mac
+  def mac = @card ? @card.mac : [0, 0, 0, 0, 0, 0]
 
   def configure(address, netmask, gateway, dns_server)
     @address = address
@@ -134,6 +134,8 @@ class Network
   end
 
   def poll
+    return unless @card
+
     FRAMES_PER_TURN.times do
       frame = @card.receive
       break if frame.empty?
@@ -264,6 +266,8 @@ class Network
   end
 
   def send_frame(destination_mac, type, payload)
+    return unless @card
+
     frame = destination_mac + mac
     NetBytes.push16(frame, type)
     frame.concat(payload)

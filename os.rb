@@ -20,6 +20,9 @@ require_relative 'lib/usb/usb'
 require_relative 'lib/sched'
 require_relative 'lib/program'
 require_relative 'lib/disk'
+if RUBY_PLATFORM.start_with?('aarch64') && defined?(AARCH64) && AARCH64 && defined?(LINUX_AARCH64) && LINUX_AARCH64
+  require_relative 'lib/linux'
+end
 require_relative 'lib/ata'
 require_relative 'lib/ahci'
 require_relative 'lib/nvme'
@@ -29,7 +32,7 @@ require_relative 'lib/network_card'
 require_relative 'lib/rtl8139'
 require_relative 'lib/e1000'
 require_relative 'lib/rtl8169'
-if RUBY_PLATFORM.start_with?('aarch64') && defined?(AARCH64) && AARCH64
+if RUBY_PLATFORM.start_with?('aarch64') && defined?(AARCH64) && AARCH64 && !(defined?(LINUX_AARCH64) && LINUX_AARCH64)
   require_relative 'lib/virtio'
 end
 require_relative 'lib/net/bytes'
@@ -119,6 +122,10 @@ module RubyOS
   def self.reboot
     @wm.windows.each { |win| win.app.closed } # apps save what they hold
     @files.flush
+    if RUBY_PLATFORM.start_with?('aarch64') && defined?(AARCH64) && AARCH64 && defined?(LINUX_AARCH64) && LINUX_AARCH64
+      HW.hw_reboot
+      return
+    end
     HW.hw_outb(0x64, 0xFE)
     HW.hw_outb(0xCF9, 0x02) # a PC without that controller: the chipset's reset register
     HW.hw_outb(0xCF9, 0x06)

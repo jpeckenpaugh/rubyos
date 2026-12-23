@@ -116,6 +116,7 @@ module Screen
   # No screen at all: the desktop is drawn into memory that nobody shows,
   # rather than over the kernel at address 0. The system still runs.
   def self.draw_unseen(width, height, bytes)
+    Display.layout(width * 4, false)
     @origin = HW.hw_dma(bytes)
     @width = width
     @height = height

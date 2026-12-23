@@ -10,5 +10,6 @@
 /.claude/
 /build-wasm/
 /build-aarch64/
+/build-linux-aarch64/
 /poc/
 /node_modules/
