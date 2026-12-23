@@ -29,6 +29,9 @@ require_relative 'lib/network_card'
 require_relative 'lib/rtl8139'
 require_relative 'lib/e1000'
 require_relative 'lib/rtl8169'
+if RUBY_PLATFORM.start_with?('aarch64') && defined?(AARCH64) && AARCH64
+  require_relative 'lib/virtio'
+end
 require_relative 'lib/net/bytes'
 require_relative 'lib/net/network'
 require_relative 'lib/net/tcp'

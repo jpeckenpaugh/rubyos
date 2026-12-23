@@ -24,6 +24,10 @@ class NetworkCard
   # Intel's (VirtualBox's, QEMU's others, most Intel PCs'), then the Realtek
   # of most desktop boards
   def self.find
+    if RUBY_PLATFORM.start_with?('aarch64') && defined?(AARCH64) && AARCH64
+      virtio = VirtioNet.new
+      return virtio if virtio.present?
+    end
     realtek = Rtl8139.new
     return realtek if realtek.present?
 

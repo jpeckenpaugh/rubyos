@@ -51,6 +51,10 @@ class Disk
   # keeps the disk it has always used
   def self.all
     found = []
+    if RUBY_PLATFORM.start_with?('aarch64') && defined?(AARCH64) && AARCH64
+      virtio = VirtioBlk.new
+      found << virtio if virtio.present?
+    end
     ide = AtaDisk.new
     found << ide if ide.present?
     PCI.all_of(AhciController::CLASS_CODE).each do |location|

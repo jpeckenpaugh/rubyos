@@ -26,6 +26,32 @@ This is an experiment to find out how far it can go, not a system to use for rea
   - **Wire UI:** Use the top-bar **Wire** button to **Transmit** (auto-generated/custom Wire IDs, optional **Public** listing) or **Browse Wires** (join live or 24h recorded public sessions).
 - **Selectable `wasm32` Low-Mem Build & Fallback (`v0.3.2`):** Choose **Default (wasm64)** or **Low-Mem (wasm32)** (`128MB` initial / `512MB` max) from the top-bar selector or `?wasm=32|64`. If `wasm64` fails to instantiate (e.g., memory-constrained devices), the host automatically falls back to `rubyos32.wasm`.
 
+## AArch64 (ARM64) Port — QEMU `virt`
+
+RubyOS also builds and runs natively on **AArch64** (`qemu-system-aarch64 -M virt`), keeping all existing x86-64 files untouched:
+
+- **Kernel & boot:** [`arch/aarch64/boot.S`](arch/aarch64/boot.S), [`arch/aarch64/kernel.ld`](arch/aarch64/kernel.ld), and [`arch/aarch64/kernel.c`](arch/aarch64/kernel.c) (EL1 setup, MMU identity map, exception vectors, PL011 UART0, GICv2, ARM Generic Timer at 100 Hz, DTB parser, musl AArch64 syscalls).
+- **Display:** QEMU `ramfb` (`1280×720×32bpp` via `fw_cfg`).
+- **Input:** `virtio-mmio` `virtio-input` (v1 and v2) for keyboard, mouse, and tablet.
+- **Storage & networking:** `virtio-mmio` `virtio-blk` (RubyFS persistent disk) and `virtio-net` (DHCP), exposed via AArch64-guarded [`lib/virtio.rb`](lib/virtio.rb).
+- **Build & run:** [`build-aarch64.sh`](build-aarch64.sh), [`run-aarch64.sh`](run-aarch64.sh), [`Dockerfile.aarch64`](Dockerfile.aarch64), and full instructions in [`arch/aarch64/README.md`](arch/aarch64/README.md) (design notes in [`docs/AARCH64_PORT.md`](docs/AARCH64_PORT.md)).
+
+```sh
+# Build in Docker (native arm64 Alpine)
+docker build -f Dockerfile.aarch64 -t rubyos-aarch64 .
+docker run --rm -v "$PWD:/os" -e RUBYOS_AARCH64_CC=gcc -e RUBYOS_AARCH64_NM=nm rubyos-aarch64 ./build-aarch64.sh
+
+# Run with Cocoa window on macOS (after `brew install qemu`)
+dd if=/dev/zero of=build-aarch64/disk.img bs=1m count=16
+RUBYOS_AARCH64_DISPLAY=cocoa ./run-aarch64.sh \
+  -device ramfb \
+  -device virtio-keyboard-device \
+  -device virtio-mouse-device \
+  -device virtio-blk-device,drive=hd0 \
+  -drive if=none,id=hd0,file=build-aarch64/disk.img,format=raw \
+  -device virtio-net-device,netdev=n0 -netdev user,id=n0
+```
+
 ## The desktop
 
 Everything on the screen is drawn by Ruby, pixel by pixel: the wallpaper, anti-aliased text in

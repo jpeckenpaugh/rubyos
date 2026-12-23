@@ -9,5 +9,6 @@
 /_site/
 /.claude/
 /build-wasm/
+/build-aarch64/
 /poc/
 /node_modules/
