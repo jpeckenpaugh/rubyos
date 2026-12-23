@@ -30,6 +30,10 @@ keep `lib/virtio.rb` out and select `lib/linux.rb` (`LinuxDisk`) instead.
   and `FBIOGET_FSCREENINFO`, mmap'd and reported through `hw_boot_info`.
   Without `/dev/fb0` the desktop draws into memory (`draw_unseen`), sized by
   `RUBYOS_VIEWPORT_WIDTH`/`RUBYOS_VIEWPORT_HEIGHT` (default 1280x720).
+  On Unkernel's Linux 4.19 kernel, `hw_hlt` polls `kwfb`'s private
+  `KWFB_IOCTL_DESIRED` (`0x46F0`) ioctl; when the host's viewport size changes,
+  RubyOS unmaps, calls `FBIOPUT_VSCREENINFO`, remaps the new buffer and
+  resizes its desktop (`Screen.resize`/`WM.resize`) without a restart.
 - **Input:** `/dev/input/event*`, nonblocking. Devices are classified by
   `EVIOCGBIT` as keyboard (`EV_KEY`), relative mouse (`EV_REL`) or absolute
   tablet (`EV_ABS`, scaled with `EVIOCGABS` to the viewport). Events become
@@ -46,6 +50,27 @@ keep `lib/virtio.rb` out and select `lib/linux.rb` (`LinuxDisk`) instead.
   emulate the BCD UTC CMOS clock; PS/2 and PCI read as absent.
 - **Not present yet:** network and audio are stubbed (no network card; the
   AC97 driver falls back to silent playback).
+
+## Under Unkernel
+
+Unkernel's Linux 4.19.325 profile has the `kwfb` desired-mode ioctl and can
+run this target as a distro:
+
+```sh
+# in the RubyOS checkout
+docker run --rm --platform linux/arm64 -v "$PWD:/os" -w /os \
+  -e RUBYOS_AARCH64_CC=gcc -e RUBYOS_AARCH64_NM=nm \
+  rubyos-aarch64:latest ./build-linux-aarch64.sh
+# package build-linux-aarch64/rubyos-linux-aarch64 as a kwroot ext4 image
+# (busybox /bin/sh + /usr/local/sbin/kw-init execing /rubyos), then from Unkernel:
+node js/cli.ts --distro vendor/build/rubyos.ext4 --display=1280x720 --mem 512
+```
+
+For the local page catalog, copy the image to
+`vendor/kernels/linux-4.19/distro/rubyos.ext4`; the chooser then offers
+Linux 4.19.325 → RubyOS. The Display window opens maximized, uses RubyOS's
+Mobile/Tablet/Desktop width thresholds, and re-layouts live on viewport
+changes. Network and audio are not yet available in this target.
 
 `hw_arch()` returns 3 for this target, `hw_reboot()` exits the process, and
 `hw_blk_*` are the file-disk hooks used by `LinuxDisk`.

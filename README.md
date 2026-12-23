@@ -58,8 +58,11 @@ RubyOS also builds as a static AArch64 Linux ELF (`build-linux-aarch64/rubyos-li
 that runs the desktop as a normal process under Unkernel or AArch64 Linux, using `/dev/fb0`,
 `/dev/input/event*`, a file-backed RubyFS disk (`RUBYOS_DISK` or `disk.img`) and a 100 Hz
 `SIGALRM` timer. Build it with [`build-linux-aarch64.sh`](build-linux-aarch64.sh); see
-[`arch/linux-aarch64/README.md`](arch/linux-aarch64/README.md) for devices and environment
-variables. Network and audio are absent for now.
+[`arch/linux-aarch64/README.md`](arch/linux-aarch64/README.md) for devices, environment
+variables and packaging it as an Unkernel Linux 4.19 distro. Under Unkernel the Display
+window opens maximized, follows the viewport through RubyOS's Mobile/Tablet/Desktop layout
+thresholds, and resizes the desktop live when the viewport changes. Network and audio are
+absent for now.
 
 ## The desktop
 
