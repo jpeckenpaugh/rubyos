@@ -145,13 +145,19 @@ struct fb_fix_screeninfo {
 };
 
 #define FBIOGET_VSCREENINFO 0x4600
+#define FBIOPUT_VSCREENINFO 0x4601
 #define FBIOGET_FSCREENINFO 0x4602
+#define KWFB_IOCTL_DESIRED 0x46F0
 
+static int fb_fd = -1;
 static void *fb_ptr;
+static size_t fb_map_len;
 static long fb_pitch;
 static long fb_width, fb_height;
 static u64 boot_fb[11];
 static long screen_w = 1280, screen_h = 720;
+static int resize_pending;
+static u32 resize_width, resize_height;
 
 static long viewport_from_env(const char *name, long fallback, long minimum, long maximum) {
   const char *value = getenv(name);
@@ -162,47 +168,55 @@ static long viewport_from_env(const char *name, long fallback, long minimum, lon
   return parsed;
 }
 
+/* Map the current /dev/fb0 mode into fb_ptr and publish it through boot_fb. */
+static int fb_refresh_geometry(int fd, int announce) {
+  struct fb_var_screeninfo var;
+  struct fb_fix_screeninfo fix;
+  memset(&var, 0, sizeof var);
+  memset(&fix, 0, sizeof fix);
+  if (ioctl(fd, FBIOGET_VSCREENINFO, &var) != 0 || ioctl(fd, FBIOGET_FSCREENINFO, &fix) != 0 ||
+      var.bits_per_pixel != 32 || var.xres == 0 || var.yres == 0)
+    return 0;
+  long pitch = (long)fix.line_length;
+  if (pitch <= 0) pitch = (long)var.xres_virtual * 4;
+  if (pitch < (long)var.xres * 4) pitch = (long)var.xres * 4;
+  size_t bytes = (size_t)pitch * (size_t)(var.yres_virtual ? var.yres_virtual : var.yres);
+  void *p = mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+  if (p == MAP_FAILED) return 0;
+  if (fb_ptr && fb_map_len) munmap(fb_ptr, fb_map_len);
+  fb_ptr = p;
+  fb_map_len = bytes;
+  fb_pitch = pitch;
+  fb_width = var.xres;
+  fb_height = var.yres;
+  boot_fb[0] = (u64)(uintptr_t)p;
+  boot_fb[1] = (u64)pitch;
+  boot_fb[2] = (u64)var.xres;
+  boot_fb[3] = (u64)var.yres;
+  boot_fb[4] = 32;
+  boot_fb[5] = var.red.offset;
+  boot_fb[6] = var.red.length;
+  boot_fb[7] = var.green.offset;
+  boot_fb[8] = var.green.length;
+  boot_fb[9] = var.blue.offset;
+  boot_fb[10] = var.blue.length;
+  screen_w = fb_width;
+  screen_h = fb_height;
+  if (announce)
+    log_msg("linux: fb0 %ldx%ld, pitch %ld, r/g/b at %u/%u/%u\n", fb_width, fb_height, fb_pitch,
+            var.red.offset, var.green.offset, var.blue.offset);
+  return 1;
+}
+
 static void init_framebuffer(void) {
   int fd = open("/dev/fb0", O_RDWR | O_CLOEXEC);
   if (fd >= 0) {
-    struct fb_var_screeninfo var;
-    struct fb_fix_screeninfo fix;
-    memset(&var, 0, sizeof var);
-    memset(&fix, 0, sizeof fix);
-    if (ioctl(fd, FBIOGET_VSCREENINFO, &var) == 0 && ioctl(fd, FBIOGET_FSCREENINFO, &fix) == 0 &&
-        var.bits_per_pixel == 32 && var.xres > 0 && var.yres > 0) {
-      long pitch = (long)fix.line_length;
-      if (pitch <= 0) pitch = (long)var.xres_virtual * 4;
-      if (pitch < (long)var.xres * 4) pitch = (long)var.xres * 4;
-      size_t bytes = (size_t)pitch * (size_t)(var.yres_virtual ? var.yres_virtual : var.yres);
-      void *p = mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-      if (p != MAP_FAILED) {
-        fb_ptr = p;
-        fb_pitch = pitch;
-        fb_width = var.xres;
-        fb_height = var.yres;
-        boot_fb[0] = (u64)(uintptr_t)p;
-        boot_fb[1] = (u64)pitch;
-        boot_fb[2] = (u64)var.xres;
-        boot_fb[3] = (u64)var.yres;
-        boot_fb[4] = 32;
-        boot_fb[5] = var.red.offset;
-        boot_fb[6] = var.red.length;
-        boot_fb[7] = var.green.offset;
-        boot_fb[8] = var.green.length;
-        boot_fb[9] = var.blue.offset;
-        boot_fb[10] = var.blue.length;
-        screen_w = fb_width;
-        screen_h = fb_height;
-        log_msg("linux: fb0 %ldx%ld, pitch %ld, r/g/b at %u/%u/%u\n", fb_width, fb_height, fb_pitch,
-                var.red.offset, var.green.offset, var.blue.offset);
-      } else {
-        log_msg("linux: fb0 mmap failed: %s\n", strerror(errno));
-      }
+    if (fb_refresh_geometry(fd, 1)) {
+      fb_fd = fd;
     } else {
-      log_msg("linux: fb0 is not a 32bpp framebuffer\n");
+      log_msg("linux: fb0 is not a usable 32bpp framebuffer\n");
+      close(fd);
     }
-    close(fd);
   } else {
     log_msg("linux: no /dev/fb0 (%s); drawing into memory\n", strerror(errno));
   }
@@ -210,6 +224,57 @@ static void init_framebuffer(void) {
     screen_w = viewport_from_env("RUBYOS_VIEWPORT_WIDTH", 1280, 200, 1600);
     screen_h = viewport_from_env("RUBYOS_VIEWPORT_HEIGHT", 720, 120, 2000);
   }
+}
+
+/* Ask the host (through kwfb's private ioctl) whether it wants another mode. */
+static void poll_desired_mode(void) {
+  if (fb_fd < 0 || resize_pending) return;
+  u32 mode = 0;
+  if (ioctl(fb_fd, KWFB_IOCTL_DESIRED, &mode) != 0 || mode == 0) return;
+  u32 w = mode >> 16, h = mode & 0xffff;
+  if (w == 0 || h == 0) return;
+  if (w != (u32)fb_width || h != (u32)fb_height) {
+    resize_width = w;
+    resize_height = h;
+    resize_pending = 1;
+  }
+}
+
+long hw_resize_pending(void) {
+  return resize_pending ? (long)(((u32)resize_width << 16) | resize_height) : 0;
+}
+
+/* Apply the pending host mode: unmap, FBIOPUT_VSCREENINFO, map the new buffer. */
+long hw_resize_apply(void) {
+  if (fb_fd < 0 || !resize_pending) return 0;
+  u32 w = resize_width, h = resize_height;
+  resize_pending = 0;
+  struct fb_var_screeninfo var;
+  memset(&var, 0, sizeof var);
+  if (ioctl(fb_fd, FBIOGET_VSCREENINFO, &var) != 0) return 0;
+  if (fb_ptr && fb_map_len) {
+    munmap(fb_ptr, fb_map_len);
+    fb_ptr = NULL;
+    fb_map_len = 0;
+  }
+  var.xres = w;
+  var.yres = h;
+  var.xres_virtual = w;
+  var.yres_virtual = h;
+  var.xoffset = 0;
+  var.yoffset = 0;
+  var.bits_per_pixel = 32;
+  var.activate = 0; /* FB_ACTIVATE_NOW */
+  if (ioctl(fb_fd, FBIOPUT_VSCREENINFO, &var) != 0) {
+    log_msg("linux: fb0 resize to %ux%u failed: %s\n", w, h, strerror(errno));
+    fb_refresh_geometry(fb_fd, 0);
+    return 0;
+  }
+  if (!fb_refresh_geometry(fb_fd, 1)) {
+    log_msg("linux: fb0 remap after resize failed\n");
+    return 0;
+  }
+  return (long)(((u32)fb_width << 16) | (u32)fb_height);
 }
 
 /* ---- Linux evdev input -> the PS/2 rings lib/input.rb decodes ---- */
@@ -622,6 +687,7 @@ void hw_sti(void) {
 
 void hw_hlt(void) {
   struct timespec ts;
+  poll_desired_mode();
   if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return;
   long long now_ns = (long long)ts.tv_sec * 1000000000LL + ts.tv_nsec;
   long long wait_ns = LINUX_TICK_NS - (now_ns % LINUX_TICK_NS);

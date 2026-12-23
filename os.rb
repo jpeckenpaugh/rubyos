@@ -163,6 +163,20 @@ module RubyOS
   def self.desktop_task
     frames = 0
     loop do
+      if defined?(LinuxHal)
+        pending = LinuxHal.hw_resize_pending
+        if pending != 0 && LinuxHal.hw_resize_apply != 0
+          new_w = HW.hw_viewport_width
+          new_h = HW.hw_viewport_height
+          if Screen.resize(new_w, new_h)
+            Gfx.mobile = Screen.width <= 480
+            @wm.resize(Screen.width, Screen.height)
+            Wallpapers.keep_default(@wm.wallpaper)
+            Wallpapers.choose(Wallpapers.current) unless Wallpapers.current == Wallpapers::DEFAULT
+            Serial.log "RubyOS: resized to #{Screen.width}x#{Screen.height}"
+          end
+        end
+      end
       @wm.frame
       ShareLink.arrive if ShareLink.pending? # the page told its address (apps/share_link.rb)
       frames += 1

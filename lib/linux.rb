@@ -9,6 +9,8 @@ if RUBY_PLATFORM.start_with?('aarch64') && defined?(AARCH64) && AARCH64 && defin
     ffi_func :hw_blk_read, [:long, :long, :long], :long
     ffi_func :hw_blk_write, [:long, :long, :long], :long
     ffi_func :hw_blk_flush, [], :long
+    ffi_func :hw_resize_pending, [], :long
+    ffi_func :hw_resize_apply, [], :long
   end
 
   # Reopen HW for the Linux-only reset hook (os.rb's RubyOS.reboot).

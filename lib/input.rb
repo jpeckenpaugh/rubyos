@@ -162,6 +162,14 @@ class Mouse
     @states = []
   end
 
+  # Keep the pointer inside a resized screen.
+  def resize(w, h)
+    @w = w
+    @h = h
+    @x = @x.clamp(0, [w - 1, 0].max)
+    @y = @y.clamp(0, [h - 1, 0].max)
+  end
+
   # the [x, y, buttons, clicks] of each packet since the last call: a click shorter
   # than a frame is still a press and a release
   def take_states

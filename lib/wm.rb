@@ -83,12 +83,65 @@ class WM
 
   def compact_viewport? = @w <= 768
 
+  # The screen changed size (the Linux host resized its framebuffer): rebuild
+  # the buffers and fit the open windows to the new desktop. The same
+  # compact/tablet/mobile width thresholds as open() apply.
+  def resize(w, h)
+    return if w == @w && h == @h
+
+    was_compact = compact_viewport?
+    @w = w
+    @h = h
+    @lfb = Screen.origin
+    @back = Canvas.new(w, h)
+    @wallpaper = Wallpaper.paint(w, h)
+    @frost = Frost.new(@wallpaper)
+    @bar_glass = make_bar_glass
+    @damage = Damage.new(w, h)
+    @clip = Rect.new(0, 0, w, h)
+    @mouse.resize(w, h)
+    @pointer_x = @pointer_x.clamp(0, [w - 1, 0].max)
+    @pointer_y = @pointer_y.clamp(0, [h - 1, 0].max)
+    setup_pointer
+    @menu_open = false
+    @drag = nil
+    @resizing = false
+    @snap = SNAP_NONE
+    @capture = nil
+    @hover = nil
+    compact = compact_viewport?
+    max_w = w
+    max_h = h - TASKBAR_H - Window::TITLE_H
+    @windows.each do |win|
+      if compact
+        unless win.maximized?
+          win.toggle_maximize(w, h)
+          win.compact_maximized = true
+        else
+          win.dock(0, 0, w, h - TASKBAR_H)
+        end
+      elsif was_compact && win.compact_maximized
+        win.toggle_maximize(w, h)
+        win.compact_maximized = false
+      elsif win.maximized? || win.docked?
+        win.dock(0, 0, w, h - TASKBAR_H)
+      end
+      win.resize([win.cw, max_w].min, [win.ch, max_h].min) if win.cw > max_w || win.ch > max_h
+      win.x = win.x.clamp(0, [w - win.w, 0].max)
+      win.y = win.y.clamp(0, [h - TASKBAR_H - win.h, 0].max)
+    end
+    damage_all
+  end
+
   def open(app)
     Welcome.step_aside # the greeting makes room: the new window goes where it would without it
     cw, ch = app.initial_size
     win = Window.new(app, new_window_left(cw), new_window_top(ch), cw, ch)
     app.window = win
-    win.toggle_maximize(@w, @h) if compact_viewport?
+    if compact_viewport?
+      win.toggle_maximize(@w, @h)
+      win.compact_maximized = true
+    end
     @windows << win
     @buttons << win
     focus(win)

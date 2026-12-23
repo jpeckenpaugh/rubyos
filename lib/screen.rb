@@ -140,6 +140,26 @@ module Screen
     @kind = "firmware framebuffer, #{screen_w}x#{screen_h}, pitch #{pitch}, desktop #{@width}x#{@height}"
   end
 
+  # The host changed the framebuffer mode (Linux userspace target): map the
+  # new buffer and fit the desktop to it. Returns false when the mapping fails.
+  def self.resize(width, height)
+    screen_w = info(WIDTH)
+    screen_h = info(HEIGHT)
+    pitch = info(PITCH)
+    return false if screen_w <= 0 || screen_h <= 0 || pitch <= 0
+
+    base = HW.hw_map_screen(info(ADDRESS), pitch * screen_h)
+    return false if base == 0
+
+    Display.layout(pitch, swapped_order?)
+    blacken(base, pitch * screen_h)
+    @width = [width, screen_w].min
+    @height = [height, screen_h].min
+    @origin = base + (((screen_h - @height) / 2) * pitch) + (((screen_w - @width) / 2) * 4)
+    @kind = "firmware framebuffer, #{screen_w}x#{screen_h}, pitch #{pitch}, desktop #{@width}x#{@height}"
+    true
+  end
+
   # the whole screen black: what the firmware left there shows around the desktop otherwise
   def self.blacken(base, bytes)
     address = base

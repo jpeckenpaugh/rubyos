@@ -7,7 +7,7 @@ class Window
   MIN_H = 120
   GRIP = 14 # the resize corner at the bottom right
 
-  attr_accessor :x, :y, :dirty, :minimized, :shown_title
+  attr_accessor :x, :y, :dirty, :minimized, :shown_title, :compact_maximized
   attr_reader :app, :canvas, :w, :h
 
   def initialize(app, x, y, width, height)
@@ -21,6 +21,7 @@ class Window
     @minimized = false
     @docked = false
     @maximized = false
+    @compact_maximized = false
     @shown_title = app.title
     # where to go back to from a maximized or snapped place: x, y, client width and height
     @free_x = x
